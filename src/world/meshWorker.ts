@@ -32,11 +32,18 @@ class GB {
     this.P.push(p[0], p[1] + this.g, p[2]); this.N.push(n[0], n[1], n[2]); this.C.push(c[0], c[1], c[2]);
     this.W.push(u, L); this.I.push(info[0], info[1], info[2], info[3]); this.B.push(this.g);
   }
+  /** true when a,b,c wind the wrong way for the normal n (the face would be seen from behind and draw unlit) */
+  private flip(a: number[], b: number[], c: number[], n: number[]) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    return (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2] < 0;
+  }
   tri(a: number[], b: number[], c: number[], n: number[], col: number[], info: number[]) {
+    if (this.flip(a, b, c, n)) { const t = b; b = c; c = t; }
     const l = Math.hypot(n[0], n[1], n[2]) || 1; const nn = [n[0] / l, n[1] / l, n[2] / l];
     this.vert(a, nn, col, 0, 0, info); this.vert(b, nn, col, 0, 0, info); this.vert(c, nn, col, 0, 0, info);
   }
   quad(a: number[], b: number[], c: number[], d: number[], n: number[], col: number[], info: number[], u0 = 0, u1 = 0, L = 0) {
+    if (this.flip(a, b, c, n)) { [a, b, c, d, u0, u1] = [b, a, d, c, u1, u0]; } // reverse the winding, keep the wall coordinate
     const l = Math.hypot(n[0], n[1], n[2]) || 1; const nn = [n[0] / l, n[1] / l, n[2] / l];
     this.vert(a, nn, col, u0, L, info); this.vert(b, nn, col, u1, L, info); this.vert(c, nn, col, u1, L, info);
     this.vert(a, nn, col, u0, L, info); this.vert(c, nn, col, u1, L, info); this.vert(d, nn, col, u0, L, info);
@@ -51,6 +58,55 @@ class GB {
     this.quad(cc, d, D, C, [-s, 0, c], col, info); this.quad(d, a, A, D, [-c, 0, -s], col, info);
     this.quad(A, B, C, D, [0, 1, 0], col, info);
   }
+}
+
+
+// ---------------------------------------------------------------- robust roof triangulation
+// Survey footprints often have repeated or nearly collinear points that make the ear clipper give
+// up part way, leaving holes in roofs. Clean the rings, check the result covers the footprint, and
+// fall back to simpler shapes if it does not.
+function cleanRing(r: number[][]) {
+  let o: number[][] = [];
+  for (const p of r) { const q = o[o.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.08) o.push(p); }
+  if (o.length > 2 && Math.hypot(o[0][0] - o[o.length - 1][0], o[0][1] - o[o.length - 1][1]) <= 0.08) o.pop();
+  for (let pass = 0; pass < 2 && o.length > 3; pass++) {
+    const k: number[][] = [];
+    for (let i = 0; i < o.length; i++) {
+      const a = o[(i + o.length - 1) % o.length], b = o[i], c = o[(i + 1) % o.length];
+      const cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (Math.abs(cr) > 0.02 * Math.hypot(c[0] - a[0], c[1] - a[1])) k.push(b);
+    }
+    if (k.length >= 3) o = k;
+  }
+  return o;
+}
+function triArea(t: number[][][]) { let s = 0; for (const [a, b, c] of t) s += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2; return s; }
+function earcut2(outer: number[][], holes: number[][][]): number[][][] {
+  const contour = outer.map((p) => new Vector2(p[0], p[1])), hs = holes.map((r) => r.map((p) => new Vector2(p[0], p[1])));
+  let faces: number[][] = []; try { faces = ShapeUtils.triangulateShape(contour, hs); } catch { return []; }
+  const all = contour.concat(...hs);
+  return faces.map((f) => [all[f[0]], all[f[1]], all[f[2]]].map((v) => [v.x, v.y]));
+}
+function roofPart(outer: number[][], holes: number[][][]): number[][][] {
+  const want = Math.abs(ringArea(outer)) - holes.reduce((s, r) => s + Math.abs(ringArea(r)), 0);
+  let t = earcut2(outer, holes); if (triArea(t) > want * 0.97) return t;
+  const t2 = earcut2(outer, []); if (triArea(t2) > triArea(t)) t = t2;
+  if (triArea(t) > Math.abs(ringArea(outer)) * 0.97) return t;
+  // last resort: fan from the centroid (fine for the mostly convex footprints that get here)
+  const c = outer.reduce((a, p) => [a[0] + p[0] / outer.length, a[1] + p[1] / outer.length], [0, 0]);
+  const fan = outer.map((p, i) => [c, p, outer[(i + 1) % outer.length]]);
+  return triArea(fan) > triArea(t) ? fan : t;
+}
+/** footprints can hold several separate parts as well as courtyards: sort the rings into parts and holes */
+function roofTris(rings: number[][][]): number[][][] {
+  const R = rings.map(cleanRing).filter((r) => r.length >= 3); if (!R.length) return [];
+  const A = R.map((r) => Math.abs(ringArea(r)));
+  const parent = R.map((r, i) => { let best = -1; for (let j = 0; j < R.length; j++) if (j !== i && A[j] > A[i] && inPoly(r[0][0], r[0][1], R[j]) && (best < 0 || A[j] < A[best])) best = j; return best; });
+  // a ring inside a hole is a part again
+  const depth = (i: number): number => (parent[i] < 0 ? 0 : 1 + depth(parent[i]));
+  const out: number[][][] = [];
+  R.forEach((r, i) => { if (depth(i) % 2) return; out.push(...roofPart(r, R.filter((_, j) => parent[j] === i))); });
+  return out;
 }
 
 // ---------------------------------------------------------------- terrain draping (exact, along the terrain grid)
@@ -126,7 +182,8 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
 
   // ---------------- buildings
   const gb = new GB();
-  const colliders: number[] = []; // per building: kind(0 hull,1 walls), y0, y1, nPts, pts...
+  const colliders: number[] = []; // per building: kind(0 hull,1 walls), y0, y1, nPts, building, pts...
+  const ranges: number[] = [];
   const bf = A.b_f as Float32Array, bi = A.b_i as Int32Array;
   const homeIdx = new Set<number>();
   if (bf) {
@@ -134,7 +191,11 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
     const nb = bf.length / 5;
     const meshOf = new Map<number, number>();
     if (A.m_b) { const mb = A.m_b as Int32Array; for (let i = 0; i < mb.length; i += 5) meshOf.set(mb[i], i); }
+    // per building: k, first vertex, vertex count, centre x/z, ground, height, radius (for demolition)
+    let rec: number[] | null = null, rv0 = 0;
+    const flush = () => { const v1 = gb.P.n / 3; if (rec && v1 > rv0) ranges.push(rec[0], rv0, v1 - rv0, rec[1], rec[2], rec[3], rec[4], rec[5]); rec = null; };
     for (let k = 0; k < nb; k++) {
+      flush(); rv0 = gb.P.n / 3;
       const h = bf[k * 5], mh = bf[k * 5 + 1], rh = bf[k * 5 + 2], par = bf[k * 5 + 3];
       const rs = bi[k * 9], rn = bi[k * 9 + 1], sf = bi[k * 9 + 2], roof = bi[k * 9 + 3];
       const st = sf & 255, tier = (sf >> 8) & 15;
@@ -151,12 +212,14 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
       const c0 = rings[0][0].reduce((a, p) => [a[0] + p[0] / rings[0][0].length, a[1] + p[1] / rings[0][0].length], [0, 0]);
       if (tier === 2 && m.homes.some((hh) => Math.hypot(hh[0] - c0[0], hh[1] - c0[1]) < 3)) { homeIdx.add(k); continue; }
       let g = 1e9; for (const p of rings[0][0]) g = Math.min(g, T.height(p[0], p[1]));
+      let rad = 0; for (const p of rings[0][0]) rad = Math.max(rad, Math.hypot(p[0] - c0[0], p[1] - c0[1]));
+      rec = [k, c0[0], c0[1], g, Math.max(h, 3), rad];
       // Boston 3D mesh: use the surveyed model directly
       const mi = meshOf.get(k);
       if (mi !== undefined) {
         const mb = A.m_b as Int32Array, mv = A.m_v as Float32Array, mI = A.m_i as Uint32Array;
         const vs = mb[mi + 1], vn = mb[mi + 2], is = mb[mi + 3], ic = mb[mi + 4];
-        g = bf[k * 5 + 4]; gb.g = 0;
+        g = bf[k * 5 + 4]; gb.g = 0; rec[3] = g;
         const info = [st, 0, seed + nfl, h];
         for (let t = 0; t < ic; t += 3) {
           const V = [0, 1, 2].map((q) => { const o = (vs + mI[is + t + q]) * 3; return [mv[o] + cx, mv[o + 1] + g, mv[o + 2] + cz]; });
@@ -165,7 +228,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
           const up = Math.abs(n[1]) / (Math.hypot(n[0], n[1], n[2]) || 1) > 0.6;
           gb.g = g; gb.tri([V[0][0], V[0][1] - g, V[0][2]], [V[1][0], V[1][1] - g, V[1][2]], [V[2][0], V[2][1] - g, V[2][2]], n, up ? rcol : fc, up ? [9, 0, seed, 0] : info);
         }
-        colliders.push(0, g, g + h, rings[0][0].length, ...rings[0][0].flat());
+        colliders.push(0, g, g + h, rings[0][0].length, k, ...rings[0][0].flat());
         continue;
       }
       gb.g = g;
@@ -214,10 +277,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
       });
       // roofs
       if (roof === 0 || rcn === 0) {
-        const contour = rings[0][0].map((p) => new Vector2(p[0], p[1])), holes = rings.slice(1).map((r) => r[0].map((p) => new Vector2(p[0], p[1])));
-        let faces: number[][] = []; try { faces = ShapeUtils.triangulateShape(contour, holes); } catch { /* bad ring */ }
-        const all = contour.concat(...holes);
-        for (const f of faces) { const a = all[f[0]], b = all[f[1]], c = all[f[2]]; gb.tri([a.x, eave, a.y], [b.x, eave, b.y], [c.x, eave, c.y], [0, 1, 0], rcol, [9, 0, seed, 0]); }
+        for (const [a, b, c] of roofTris(rings.map((r) => r[0]))) gb.tri([a[0], eave, a[1]], [b[0], eave, b[1]], [c[0], eave, c[1]], [0, 1, 0], rcol, [9, 0, seed, 0]);
         const area = Math.abs(outerA);
         if (h > 6 && area > 180) { // rooftop units
           const nU = 1 + Math.floor(hash(seed * 13) * Math.min(4, area / 300)); const r0 = rings[0][0];
@@ -275,9 +335,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
           }
         }
         // cap the wall top so footprints the roof rectangles miss never show a hole
-        const contour = rings[0][0].map((p) => new Vector2(p[0], p[1]));
-        let faces: number[][] = []; try { faces = ShapeUtils.triangulateShape(contour, []); } catch { /* */ }
-        for (const f of faces) { const a = contour[f[0]], b = contour[f[1]], c = contour[f[2]]; gb.tri([a.x, eave - 0.14, a.y], [b.x, eave - 0.14, b.y], [c.x, eave - 0.14, c.y], [0, 1, 0], rcol, [9, 0, seed, 0]); }
+        for (const [a, b, c] of roofTris(rings.map((r) => r[0]))) gb.tri([a[0], eave - 0.14, a[1]], [b[0], eave - 0.14, b[1]], [c[0], eave - 0.14, c[1]], [0, 1, 0], rcol, [9, 0, seed, 0]);
       }
       // porches on the front edge
       const r0 = rings[0][0], f0 = rings[0][1]; const fi = f0.findIndex((f) => f & 2);
@@ -298,6 +356,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
         }
       }
     }
+    flush();
     // collision footprints
     const cr = A.col_ring as Int32Array, cp = A.col_pt as Int16Array;
     if (cr) for (let i = 0; i < cr.length; i += 3) {
@@ -306,10 +365,11 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
       for (let v = 0; v < pn; v++) { const x = cx + cp[(ps + v) * 2] / 10, z = cz + cp[(ps + v) * 2 + 1] / 10; pts.push(x, z); g = Math.min(g, T.height(x, z)); }
       const h = bf[k * 5], mh = bf[k * 5 + 1];
       if (mh > 2.5) continue; // overhangs and bridges: walk under them
-      colliders.push(1, g - 1, g + h, pn, ...pts);
+      colliders.push(1, g - 1, g + h, pn, k, ...pts);
     }
   }
   put('bPos', gb.P.out()); put('bNrm', gb.N.out()); put('bCol', gb.C.out()); put('bWall', gb.W.out()); put('bInfo', gb.I.out()); put('bBase', gb.B.out());
+  put('bR', new Float32Array(ranges));
   put('col', new Float32Array(colliders));
 
   // ---------------- ground layers

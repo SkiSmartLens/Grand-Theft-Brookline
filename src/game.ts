@@ -13,6 +13,7 @@ import { HomeModel, HomeSite } from './world/homes';
 import { virtualLight, lightPool } from './render/lightPool';
 import { Region } from './world/region';
 import { Showcase } from './world/showcase';
+import { Demolition } from './world/demolition';
 import { loadCarModels } from './vehicles/glbCars';
 import { Player } from './player/player';
 import { Avatar, lookFromEquip } from './player/avatar';
@@ -88,6 +89,11 @@ export class Game {
     });
     this.weapons.onExplode = (at, owner, local, w) => this.explosion(at, WEAPONS[w]?.splash ?? 8, WEAPONS[w]?.dmg ?? 200, local);
     this.gfx.scene.add(this.weapons.group);
+    // buildings can be shot and blown up until they collapse
+    this.demo = new Demolition(this.streamer, this.phys, this.gfx.scene);
+    this.demo.puff = (at, s, l, c) => this.weapons.puff(at, s, l, c);
+    this.demo.onCollapse = (id, d) => this.net?.send({ t: 'demolish', id, d });
+    this.demo.onFall = (at, size) => { const d = at.distanceTo(this.gfx.camera.position); this.audio.rumble(d); this.shakeT = Math.max(this.shakeT, Math.min(1, (size * 1.5) / Math.max(12, d))); };
 
     // hand-built houses
     progress('Building houses', 0.4);
@@ -145,6 +151,9 @@ export class Game {
 
   /** Test hook (with ?capture): run n game ticks of dt seconds, render the last one, return it as a JPEG data URL. */
   noRender = false;
+  demo!: Demolition; shakeT = 0;
+  /** test captures: hold the camera at p looking at t */
+  debugCam: { p: THREE.Vector3; t: THREE.Vector3 } | null = null;
   textures: Promise<Slot[]> = Promise.resolve([]);
   advance(n = 1, dt = 1 / 30, render = true) {
     for (let i = 0; i < n; i++) { this.noRender = !render || i < n - 1; this.time += dt; try { this.tick(dt); } catch (e) { console.error(e); } this.input.endFrame(); }
@@ -330,6 +339,8 @@ export class Game {
     // ---- camera
     if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.T.L, this.car.body);
     else this.cam.onFoot(dt, P.eye(), this.aiming, this.scoped, P.body);
+    if (this.debugCam) { this.gfx.camera.position.copy(this.debugCam.p); this.gfx.camera.lookAt(this.debugCam.t); }
+    if (this.shakeT > 0) { this.shakeT = Math.max(0, this.shakeT - dt * 0.3); const s = this.shakeT * 0.3, c = this.gfx.camera.position; c.x += (Math.random() - 0.5) * s; c.y += (Math.random() - 0.5) * s; c.z += (Math.random() - 0.5) * s; }
     P.avatar.root.visible = !(this.scoped && !this.car) && !(this.car && this.cam.carView === 'interior');
 
     // ---- weapons
@@ -341,6 +352,7 @@ export class Game {
     }
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
+    this.demo.update(dt);
 
     // ---- world
     const focus = this.car ? this.car.pos() : P.pos;
@@ -453,6 +465,7 @@ export class Game {
         if (h.kind === 'vehicle' && h.id) { const v = this.vehicles.get(h.id); if (v && !v.remote) { v.damage(d.dmg * 0.18); this.carCheck(v); } }
         if (h.kind === 'player' && h.id) perPlayer.set(h.id, (perPlayer.get(h.id) ?? 0) + 1);
       }
+      for (const h of hits) if (h.kind === 'world') this.demo.bullet(h.point, d.dmg);
       if (perPlayer.size) this.hud.hitMarker();
       const first = hits.find((h) => h.kind !== 'none');
       if (perPlayer.size) for (const [id, n] of perPlayer) this.net.send({ t: 'shot', w: d.id, o: v3(muzzle), d: v3(aimDir), hit: id, n, at: first ? v3(first.point) : undefined });
@@ -478,7 +491,7 @@ export class Game {
       v.damage(dmg * 0.75 * k); this.carCheck(v);
       if (v === this.car) this.hurtMe(dmg * 0.25 * k);
     }
-    void local;
+    if (local) this.demo.blast(at, radius, dmg);
   }
   private wakeParked(c: ParkedCar) {
     this.streamer.take(c);
@@ -653,6 +666,7 @@ export class Game {
         else { const hits = this.weapons.fire(d, o, dir, this.remotes.get(m.by)?.body ?? null, 1); this.weapons.shotFx(d, o, hits); }
         this.audio.shot(d.sound, o.distanceTo(this.gfx.camera.position)); break;
       }
+      case 'demolish': this.demo.remote(m.ids, m.d); break;
       case 'boom': if (m.by !== this.net.you) { const at = new THREE.Vector3(...m.at); this.weapons.explode(at, 1.3); this.audio.boom(at.distanceTo(this.gfx.camera.position)); } break;
       case 'chat': this.hud.chat(m.from, m.text); break;
       case 'event': this.hud.toast(m.text); break;

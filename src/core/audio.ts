@@ -36,6 +36,8 @@ export class Audio {
   click() { this.thump(900, 600, 0.05, 0.15); }
   cash() { this.thump(1200, 1600, 0.08, 0.2); setTimeout(() => this.thump(1600, 2100, 0.1, 0.2), 70); }
   crash(v: number) { this.burst(0.5, 700, 0.5, Math.min(1.2, v * 0.08)); this.thump(90, 40, 0.3, Math.min(1, v * 0.06)); }
+  /** a building coming down: long low roar with crunches */
+  rumble(dist = 0) { const f = 1 / (1 + dist * 0.012); this.burst(4.5, 160, 0.5, 1.6 * f); this.thump(48, 22, 3.8, 1.5 * f); for (let i = 0; i < 6; i++) this.burst(0.5, 1400, 0.4, 0.35 * f, 'bandpass', 0.3 + i * 0.45); }
   engine(on: boolean, rpm = 0, load = 0) {
     const C = this.ctx; if (!C) return;
     if (!this.eng) {

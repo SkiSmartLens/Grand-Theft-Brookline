@@ -31,7 +31,7 @@ interface Client {
   lastT: number; teleportT: number; lastShot: number; lastChat: number; lastBoom: number; earned: { t: number; amt: number }[];
 }
 interface VState { key: string; model: string; paint: number; p: [number, number, number]; q: [number, number, number, number]; v?: [number, number, number]; drv?: string; owner: string; hp: number; t: number }
-interface Room { code: string; priv: boolean; clients: Map<string, Client>; vehicles: Map<string, VState>; tick: number }
+interface Room { code: string; priv: boolean; clients: Map<string, Client>; vehicles: Map<string, VState>; tick: number; down: Set<string> }
 
 export interface ServerOpts { port?: number; dataDir?: string; quiet?: boolean }
 
@@ -51,7 +51,7 @@ export function startServer(opts: ServerOpts = {}) {
 
   // ---------------------------------------------------------------- rooms
   const rooms = new Map<string, Room>();
-  const room = (code: string, priv: boolean) => { let r = rooms.get(code); if (!r) { r = { code, priv, clients: new Map(), vehicles: new Map(), tick: 0 }; rooms.set(code, r); } return r; };
+  const room = (code: string, priv: boolean) => { let r = rooms.get(code); if (!r) { r = { code, priv, clients: new Map(), vehicles: new Map(), tick: 0, down: new Set() }; rooms.set(code, r); } return r; };
   const publicRoom = () => {
     for (let i = 1; ; i++) { const r = room('PUBLIC-' + i, false); if (r.clients.size < MAX_PER_ROOM) return r; }
   };
@@ -139,6 +139,12 @@ export function startServer(opts: ServerOpts = {}) {
         return;
       }
       case 'boom': { if (!c.room || now - c.lastBoom < 800 || !vec(m.at, 3)) return; c.lastBoom = now; broadcast(c.room, { t: 'boom', by: c.id, at: m.at, w: String(m.w).slice(0, 12) }, c); return; }
+      case 'demolish': {
+        // a building collapsed for this player: everyone in the room sees it fall, late joiners see the rubble
+        if (!c.room || typeof m.id !== 'string' || !/^\d+_\d+:\d+$/.test(m.id) || c.room.down.size > 5000) return;
+        if (c.room.down.has(m.id)) return; c.room.down.add(m.id);
+        broadcast(c.room, { t: 'demolish', by: c.id, ids: [m.id], d: vec(m.d, 3) ? m.d : undefined }, c); return;
+      }
       case 'enterVeh': return;
       case 'exitVeh': { if (c.room) for (const v of c.room.vehicles.values()) if (v.drv === c.id) v.drv = undefined; return; }
       case 'spawnVeh': return;
@@ -212,6 +218,7 @@ export function startServer(opts: ServerOpts = {}) {
         for (const other of r.clients.values()) if (other.token === token) { other.ws.close(); leave(other); }
         c.room = r; r.clients.set(id, c);
         send(c, { t: 'welcome', v: PROTOCOL, you: id, token, room: r.code, private: r.priv, profile: c.profile, tick: r.tick });
+        if (r.down.size) send(c, { t: 'demolish', by: '', ids: [...r.down] });
         broadcast(r, { t: 'event', text: `${c.profile.name} joined.` }, c);
         log(`${c.profile.name} joined ${r.code} (${r.clients.size} in room, level ${levelForXp(c.profile.xp)})`);
         return;

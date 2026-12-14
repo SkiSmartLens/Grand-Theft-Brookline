@@ -37,6 +37,7 @@ export type C2S =
   | { t: 'equip'; slot: string; item: string | null }
   | { t: 'shot'; w: string; o: [number, number, number]; d: [number, number, number]; hit?: string; n?: number; hitVeh?: string; at?: [number, number, number] }
   | { t: 'boom'; at: [number, number, number]; w: string }
+  | { t: 'demolish'; id: string; d?: [number, number, number] }
   | { t: 'spawnVeh'; model: string }
   | { t: 'enterVeh'; id: string }
   | { t: 'exitVeh' }
@@ -55,6 +56,7 @@ export type S2C =
   | { t: 'died'; who: string; by?: string; w?: string }
   | { t: 'shot'; by: string; w: string; o: [number, number, number]; d: [number, number, number] }
   | { t: 'boom'; by: string; at: [number, number, number]; w: string }
+  | { t: 'demolish'; by: string; ids: string[]; d?: [number, number, number] }
   | { t: 'chat'; from: string; text: string }
   | { t: 'event'; text: string }
   | { t: 'error'; text: string }

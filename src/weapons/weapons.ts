@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { WEAPONS, WeaponDef } from '../../shared/catalog';
 import { Physics, RAPIER, G, groups } from '../physics/physics';
 import { WEAPON_MODELS } from './models';
+import { U } from '../render/materials';
 
 const M = (c: number, metal = 0.6, r = 0.4) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: r });
 
@@ -24,7 +25,6 @@ export class Weapons {
   private fx: Fx[] = []; private rockets: Rocket[] = [];
   private tracerMat = new THREE.LineBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.9, toneMapped: false });
   private flashMat = new THREE.SpriteMaterial({ color: 0xffc070, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-  private smokeMat = new THREE.MeshStandardMaterial({ color: 0x555555, transparent: true, opacity: 0.5, depthWrite: false, roughness: 1 });
   private fireMat = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   private sparkGeo = new THREE.SphereGeometry(0.04, 4, 3);
   private sparkMat = new THREE.MeshBasicMaterial({ color: 0xffd080, toneMapped: false });
@@ -100,10 +100,18 @@ export class Weapons {
     }
   }
 
+  /** a billowing smoke or dust puff: a soft lit sprite that grows, drifts up and fades */
   puff(at: THREE.Vector3, size: number, life: number, color: number) {
-    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(size, 1), this.smokeMat.clone()); (m.material as THREE.MeshStandardMaterial).color.setHex(color); m.position.copy(at);
-    const v = new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.8, (Math.random() - 0.5) * 0.6);
-    this.add(m, life, (k, dt) => { m.position.addScaledVector(v, dt); m.scale.setScalar(1 + k * 2.5); (m.material as THREE.MeshStandardMaterial).opacity = 0.5 * (1 - k); }, () => { m.geometry.dispose(); (m.material as THREE.Material).dispose(); });
+    const mat = new THREE.SpriteMaterial({ map: smokeTexture(), color, transparent: true, opacity: 0, depthWrite: false, rotation: Math.random() * Math.PI * 2, fog: true });
+    const m = new THREE.Sprite(mat); m.position.copy(at); m.scale.setScalar(size * 2.2);
+    const v = new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.8, (Math.random() - 0.5) * 0.6); const spin = (Math.random() - 0.5) * 0.6;
+    const c0 = new THREE.Color(color);
+    this.add(m, life, (k, dt) => {
+      m.position.addScaledVector(v, dt); v.multiplyScalar(Math.exp(-0.4 * dt)); m.scale.setScalar(size * 2.2 * (1 + k * 2.2)); mat.rotation += spin * dt;
+      mat.opacity = 0.62 * Math.min(1, k * 12) * (1 - k) ** 1.4;
+      // lit by the sky: a little brighter on top as it rises, darker when thick
+      mat.color.copy(c0).multiplyScalar((0.85 + 0.3 * k) * (1 - 0.8 * U.night.value));
+    }, () => mat.dispose());
   }
 
   private add(obj: THREE.Object3D, life: number, update?: (k: number, dt: number) => void, dispose?: () => void) {
@@ -131,4 +139,21 @@ export class Weapons {
       r.pos.add(step); r.vel.y -= (gren ? 9.8 : 1.2) * dt; r.mesh.position.copy(r.pos); r.mesh.lookAt(r.pos.clone().add(r.vel));
     }
   }
+}
+
+// soft, lumpy smoke texture shared by every puff
+let SMOKE: THREE.Texture | null = null;
+function smokeTexture() {
+  if (SMOKE) return SMOKE;
+  const n = 128, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d')!;
+  const blob = (x: number, y: number, r: number, a: number) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(255,255,255,${a})`); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  blob(64, 64, 56, 0.55);
+  for (let i = 0; i < 26; i++) { const a = rnd() * Math.PI * 2, d = rnd() * 30; blob(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 14 + rnd() * 20, 0.18 + rnd() * 0.22); }
+  // fade the edge so it never shows a square
+  const img = g.getImageData(0, 0, n, n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const d = Math.hypot(x - 63.5, y - 63.5) / 63.5; const f = Math.max(0, 1 - d) ** 0.8; img.data[(y * n + x) * 4 + 3] *= f; }
+  g.putImageData(img, 0, 0);
+  SMOKE = new THREE.CanvasTexture(c); SMOKE.colorSpace = THREE.SRGBColorSpace;
+  return SMOKE;
 }

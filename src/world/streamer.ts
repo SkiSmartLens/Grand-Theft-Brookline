@@ -16,8 +16,10 @@ export interface World { tiles: TileInfo[]; bounds: number[]; kinds: any; homeSi
 export interface ParkedCar { id: string; x: number; y: number; z: number; rot: number; v: number; type: number; color: string; taken: boolean; collider?: RAPIER.Collider }
 
 type State = 'loading' | 'ready';
-interface Tile {
+export interface Tile {
   key: string; info: TileInfo; state: State; group: THREE.Group; colliders: RAPIER.Collider[]; physics: boolean; data?: any;
+  /** building mesh and each building's colliders (by building index), for demolition */
+  bMesh?: THREE.Mesh; bCols?: Map<number, RAPIER.Collider[]>;
   cars: ParkedCar[]; props: { x: number; y: number; z: number; rot: number; k: number }[];
 }
 
@@ -74,6 +76,7 @@ export class Streamer {
   radius = 2;
   physicsRadius = 1;
   onTileReady?: (t: Tile) => void;
+  onPhysics?: (t: Tile) => void;
   overview?: THREE.Texture;
   lampHead!: THREE.MeshStandardMaterial;
   sigMats: THREE.MeshBasicMaterial[] = [];
@@ -295,7 +298,7 @@ export class Streamer {
     const base = this.mesh(d.tPos, d.tNrm, this.mats.base, { aKind: [new Float32Array(d.tPos.length / 3).fill(3), 1] }, d.tIdx); G.add(base);
     if (d.gPos?.length) G.add(this.mesh(d.gPos, d.gNrm, this.mats.ground, { aKind: [d.gKind, 1] }));
     if (d.mPos?.length) G.add(this.mesh(d.mPos, d.mNrm, this.mats.mark, { color: [d.mCol, 3] }));
-    if (d.bPos?.length) { const b = this.mesh(d.bPos, d.bNrm, this.mats.bld, { color: [d.bCol, 3], aWall: [d.bWall, 2], aInfo: [d.bInfo, 4], aBase: [d.bBase, 1] }); b.castShadow = true; G.add(b); }
+    if (d.bPos?.length) { const b = this.mesh(d.bPos, d.bNrm, this.mats.bld, { color: [d.bCol, 3], aWall: [d.bWall, 2], aInfo: [d.bInfo, 4], aBase: [d.bBase, 1] }); b.castShadow = true; G.add(b); t.bMesh = b; }
     if (d.fPos?.length) { const f = this.mesh(d.fPos, d.fNrm, this.mats.fence, { aKind: [d.fKind, 1], aUv: [d.fUv, 2] }); f.castShadow = true; G.add(f); }
     t.data = d;
     const cars = d.iCar as Float32Array;
@@ -311,7 +314,13 @@ export class Streamer {
     const d = t.data; if (!d) return; t.physics = true; const out = t.colliders;
     out.push(this.physics.addHeightfield(t.info.tx * 500, t.info.tz * 500, d.tN, d.tS, d.tH));
     const c = d.col as Float32Array;
-    for (let i = 0; i < c.length;) { const n = c[i + 3]; const pts = Array.from(c.subarray(i + 4, i + 4 + n * 2)); this.physics.addFootprint(pts, c[i + 1], c[i + 2], out); i += 4 + n * 2; }
+    const bc = t.bCols = new Map();
+    for (let i = 0; i < c.length;) {
+      const n = c[i + 3], k = c[i + 4]; const pts = Array.from(c.subarray(i + 5, i + 5 + n * 2)); const s0 = out.length;
+      this.physics.addFootprint(pts, c[i + 1], c[i + 2], out);
+      const mine = bc.get(k) ?? []; for (let j = s0; j < out.length; j++) mine.push(out[j]); bc.set(k, mine);
+      i += 5 + n * 2;
+    }
     const f = d.fCol as Float32Array;
     for (let i = 0; i < f.length; i += 6) this.physics.addSegmentWall(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5], 0.15, out);
     for (const p of t.props) {
@@ -319,13 +328,14 @@ export class Streamer {
       out.push(this.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(s[0], s[1], s[2]).setTranslation(p.x, p.y + s[1], p.z).setRotation(quatY(p.rot))));
     }
     for (const car of t.cars) if (!car.taken) this.carCollider(car);
+    this.onPhysics?.(t);
   }
   carCollider(car: ParkedCar) {
     const T = CAR_TYPES[car.type];
     car.collider = this.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(T.L / 2, T.H / 2 - 0.1, T.W / 2).setTranslation(car.x, car.y + T.H / 2, car.z).setRotation(quatY(car.rot)));
   }
   private dropPhysics(t: Tile) {
-    t.physics = false; this.physics.remove(t.colliders); t.colliders = [];
+    t.physics = false; this.physics.remove(t.colliders); t.colliders = []; t.bCols = undefined;
     for (const c of t.cars) if (c.collider) { this.physics.world.removeCollider(c.collider, false); c.collider = undefined; }
   }
   private unload(k: string, t: Tile) {

@@ -7,7 +7,9 @@ Open the site and pick a version on the start screen:
 - **Ivaan's version** – the original game, unchanged (`public/classic/`; also kept on the `ivaans-version` branch).
 - **New version** – the rebuild: Three.js PBR graphics with shadows, day/night and weather, Rapier car physics,
   a shop on the I key (cars, upgrades, paint, clothes, ammo, shotgun, sniper rifle, RPG and more), multiplayer, and a
-  high-detail zone around the start at Coolidge Corner with the real shops' names.
+  high-detail zone around the start at Coolidge Corner with the real shops' names. Buildings take damage, and
+  a building whose base is hit hard enough (RPG, grenades, tank shells, sustained fire) collapses into rubble;
+  in multiplayer everyone in the session sees it fall.
 
 You start where Ivaan's version starts: Beacon Street at Coolidge Corner, by the S.S. Pierce Building.
 

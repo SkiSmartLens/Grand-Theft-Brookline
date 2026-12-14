@@ -9,6 +9,12 @@ import { NOISE } from './glsl';
 import { clamp, lerp } from '../core/math';
 import type { Settings } from '../core/settings';
 
+// Guard every lit material against overflow and NaN. The scene renders into a half-float buffer, and a
+// single pixel past its range (a sun glint on glass at a grazing angle) turns into Inf; the bloom blur
+// then spreads that over the whole screen as a black frame.
+THREE.ShaderChunk.opaque_fragment = THREE.ShaderChunk.opaque_fragment.replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
+  'outgoingLight = any(isnan(outgoingLight)) || any(isinf(outgoingLight)) ? vec3(0.) : min(outgoingLight, vec3(2000.));\ngl_FragColor = vec4( outgoingLight, diffuseColor.a );');
+
 export type Weather = 'clear' | 'cloudy' | 'rain' | 'storm' | 'snow' | 'fog';
 const WX: Record<Weather, { cloud: number; fog: number; wet: number; rain: number; snow: number; dim: number; wind: number }> = {
   clear: { cloud: 0.12, fog: 0.00008, wet: 0, rain: 0, snow: 0, dim: 1, wind: 0.25 },
