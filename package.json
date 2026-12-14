@@ -1,0 +1,17 @@
+{
+  "name": "grand-theft-brookline",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 8080",
+    "build": "vite build && node scripts/copy-assets.mjs",
+    "build:dev": "vite build --mode development && node scripts/copy-assets.mjs"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "three": "0.160.0"
+  }
+}
