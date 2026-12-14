@@ -1,6 +1,7 @@
 // The game: wires the renderer, streamed world, physics, player, cars, weapons, shop, HUD and
 // multiplayer together and runs the frame loop.
 import * as THREE from 'three';
+import { inPoly } from './core/math';
 import { loadTextures, type Slot } from './render/textures';
 import { Gfx, Weather } from './render/renderer';
 import { U } from './render/materials';
@@ -233,8 +234,35 @@ export class Game {
     const r = this.phys.ray({ x, y: h + 2.5, z }, { x: 0, y: -1, z: 0 }, 6, groups(G.WORLD, G.WORLD | G.PROP));
     return r ? r.p.y : h;
   }
+  private fpCache = new WeakMap<object, { b: number[]; p: number[][]; y0: number; y1: number }[]>();
+  /** True when (x, z) at ground level lies inside a standing building's footprint. Buildings are walled
+   *  by thin colliders, so a spot inside one can look open to the physics check. */
+  insideBuilding(x: number, z: number) {
+    const tx = Math.floor(x / 500), tz = Math.floor(z / 500);
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const t = this.streamer.tiles.get(tx + i + ',' + (tz + j)); const C = t?.data?.col as Float32Array | undefined; if (!C) continue;
+      let F = this.fpCache.get(t!.data);
+      if (!F) {
+        F = []; let q = 0;
+        while (q < C.length) {
+          const n = C[q + 3], k = C[q + 4], pts: number[][] = []; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+          for (let m = 0; m < n; m++) { const px = C[q + 5 + m * 2], pz = C[q + 6 + m * 2]; pts.push([px, pz]); x0 = Math.min(x0, px); x1 = Math.max(x1, px); z0 = Math.min(z0, pz); z1 = Math.max(z1, pz); }
+          F.push({ b: [x0, x1, z0, z1, tx + i, tz + j, k], p: pts, y0: C[q + 1], y1: C[q + 2] });
+          q += 5 + n * 2;
+        }
+        this.fpCache.set(t!.data, F);
+      }
+      for (const f of F) {
+        if (x < f.b[0] || x > f.b[1] || z < f.b[2] || z > f.b[3]) continue;
+        if (this.demo.down.has(`${f.b[4]}_${f.b[5]}:${f.b[6]}`)) continue;
+        if (inPoly(x, z, f.p)) return true;
+      }
+    }
+    return false;
+  }
   /** True when a standing player at (x, z) would not overlap a building, wall or prop. */
   openAt(x: number, z: number) {
+    if (this.insideBuilding(x, z)) return false;
     const y = this.groundY(x, z) + 0.95; let hit = false;
     const shape = new RAPIER.Capsule(0.55, 0.36);
     this.phys.world.intersectionsWithShape({ x, y, z }, { x: 0, y: 0, z: 0, w: 1 }, shape, () => { hit = true; return false; }, undefined, groups(G.PLAYER, G.WORLD | G.PROP | G.VEH), undefined, this.player?.body);
@@ -243,6 +271,14 @@ export class Game {
   /** The nearest spot to (x, z) where the player can stand: the point itself, else a nearby street. */
   openSpot(x: number, z: number): { x: number; z: number } {
     if (this.openAt(x, z)) return { x, z };
+    // Prefer the street: walk from the nearest street toward the spot and stop at the last open ground,
+    // which puts the player on the pavement in front of the building rather than in a back corner.
+    const st = this.nearestStreet(x, z, 60);
+    if (st && this.openAt(st.x, st.z)) {
+      const L = Math.hypot(x - st.x, z - st.z); let best = { x: st.x, z: st.z };
+      for (let d = 1; d < L; d += 1) { const px = st.x + (x - st.x) * d / L, pz = st.z + (z - st.z) * d / L; if (!this.openAt(px, pz)) break; best = { x: px, z: pz }; }
+      return best;
+    }
     for (let r = 2; r <= 30; r += 2) for (let k = 0; k < 12; k++) {
       const a = (k / 12) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
       if (this.openAt(px, pz)) return { x: px, z: pz };

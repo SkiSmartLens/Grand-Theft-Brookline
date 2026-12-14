@@ -93,9 +93,15 @@ function roofPart(outer: number[][], holes: number[][][]): number[][][] {
   const t2 = earcut2(outer, []); if (triArea(t2) > triArea(t)) t = t2;
   if (triArea(t) > Math.abs(ringArea(outer)) * 0.97) return t;
   // last resort: fan from the centroid (fine for the mostly convex footprints that get here)
+  // Only when every fan triangle winds the same way as the footprint: on a concave footprint (an L or
+  // U shaped block) a fan sweeps triangles across the street outside the building.
   const c = outer.reduce((a, p) => [a[0] + p[0] / outer.length, a[1] + p[1] / outer.length], [0, 0]);
   const fan = outer.map((p, i) => [c, p, outer[(i + 1) % outer.length]]);
-  return triArea(fan) > triArea(t) ? fan : t;
+  const sg = Math.sign(ringArea(outer));
+  const ok = fan.every(([a, b, d]) => ((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])) * sg >= -1e-6);
+  if (ok && triArea(fan) > triArea(t)) return fan;
+  // otherwise keep only triangles that lie inside the footprint
+  return t.filter(([a, b, d]) => inPoly((a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, outer));
 }
 /** footprints can hold several separate parts as well as courtyards: sort the rings into parts and holes */
 function roofTris(rings: number[][][]): number[][][] {

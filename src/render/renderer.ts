@@ -15,6 +15,12 @@ import type { Settings } from '../core/settings';
 THREE.ShaderChunk.opaque_fragment = THREE.ShaderChunk.opaque_fragment.replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
   'outgoingLight = any(isnan(outgoingLight)) || any(isinf(outgoingLight)) ? vec3(0.) : min(outgoingLight, vec3(2000.));\ngl_FragColor = vec4( outgoingLight, diffuseColor.a );');
 
+// The same guard for the sky: near the afternoon sun its scattering term overflows half-float and the
+// whole western sky rendered black.
+(Sky as any).SkyShader.vertexShader = (Sky as any).SkyShader.vertexShader.replace('gl_Position.z = gl_Position.w;', 'gl_Position.z = gl_Position.w * 0.99999;');
+(Sky as any).SkyShader.fragmentShader = (Sky as any).SkyShader.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );',
+  'texColor = any(isnan(texColor)) || any(isinf(texColor)) ? vec3(0.5, 0.62, 0.8) : min(texColor, vec3(120.));\ngl_FragColor = vec4( texColor, 1.0 );');
+
 export type Weather = 'clear' | 'cloudy' | 'rain' | 'storm' | 'snow' | 'fog';
 const WX: Record<Weather, { cloud: number; fog: number; wet: number; rain: number; snow: number; dim: number; wind: number }> = {
   clear: { cloud: 0.12, fog: 0.00008, wet: 0, rain: 0, snow: 0, dim: 1, wind: 0.25 },
@@ -66,7 +72,7 @@ export class Gfx {
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
 
     // sky
-    this.sky.scale.setScalar(8000);
+    this.sky.scale.setScalar(2000); // well inside the far plane at every view distance
     (this.sky.material as THREE.ShaderMaterial).uniforms.turbidity.value = 4;
     (this.sky.material as THREE.ShaderMaterial).uniforms.rayleigh.value = 1.4;
     (this.sky.material as THREE.ShaderMaterial).uniforms.mieCoefficient.value = 0.004;
