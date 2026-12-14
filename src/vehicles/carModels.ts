@@ -1,0 +1,199 @@
+// Procedural car models, ported from Ivaan's buildCarModel / wheelGeo and extended
+// (interiors, coupe and muscle bodies, headlight and tail-light meshes for the new lighting).
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { U } from '../render/materials';
+
+export interface CarType {
+  id: string; n: string; L: number; W: number; H: number; max: number; acc: number; grip: number; mass: number;
+  shape: string; cols: string[]; cop?: boolean; drive: 'fwd' | 'rwd' | 'awd';
+}
+
+export const CAR_TYPES: CarType[] = [
+  { id: 'sedan', n: 'Commuter Sedan', L: 4.75, W: 1.85, H: 1.45, max: 52, acc: 9, grip: 7, mass: 1450, shape: 'sedan', drive: 'fwd', cols: ['#c8ccd2', '#3d4a5c', '#7a1f24', '#1f2f4a', '#d9d4c7', '#4b4f55', '#e9e9e6', '#101215'] },
+  { id: 'hatch', n: 'Townie Hatchback', L: 4.15, W: 1.77, H: 1.5, max: 50, acc: 9.5, grip: 7.5, mass: 1200, shape: 'hatch', drive: 'fwd', cols: ['#d64b3c', '#3f7fbf', '#e6c34a', '#5aa06a', '#f0f0ee', '#8a4fa3', '#2b2e33'] },
+  { id: 'wagon', n: 'Brahmin Wagon', L: 4.9, W: 1.86, H: 1.55, max: 50, acc: 8, grip: 6.5, mass: 1600, shape: 'wagon', drive: 'awd', cols: ['#2f4f3a', '#5a3b2e', '#9aa3a8', '#1c2838', '#7b6a52'] },
+  { id: 'hybrid', n: 'Faculty Hybrid', L: 4.55, W: 1.77, H: 1.48, max: 46, acc: 7.5, grip: 7, mass: 1400, shape: 'hybrid', drive: 'fwd', cols: ['#b9c4c9', '#6d8fa6', '#f4f1e8', '#3b5d50', '#a9a07c', '#c62f2f'] },
+  { id: 'suv', n: 'Pediatrician SUV', L: 4.9, W: 2.0, H: 1.8, max: 52, acc: 8.5, grip: 6, mass: 2100, shape: 'suv', drive: 'awd', cols: ['#111418', '#f1f1f1', '#4a4f57', '#2a3d66', '#6b1d1d', '#8c8f93'] },
+  { id: 'pickup', n: 'Landscaper Pickup', L: 5.5, W: 2.0, H: 1.88, max: 50, acc: 8, grip: 6, mass: 2200, shape: 'pickup', drive: 'rwd', cols: ['#e9e9e6', '#9c2b22', '#2d5a3a', '#b38b3a', '#40464d', '#1d3557'] },
+  { id: 'share', n: 'Zippy Share Car', L: 3.95, W: 1.72, H: 1.52, max: 46, acc: 9, grip: 7.5, mass: 1100, shape: 'hatch', drive: 'fwd', cols: ['#7cc242'] },
+  { id: 'roadster', n: 'Old Money Roadster', L: 4.4, W: 1.82, H: 1.22, max: 68, acc: 13, grip: 8, mass: 1250, shape: 'roadster', drive: 'rwd', cols: ['#b01616', '#0f3d2e', '#e8c547', '#1a1a1a', '#d8d4c8'] },
+  { id: 'antique', n: 'Antique Roadster', L: 4.6, W: 1.75, H: 1.78, max: 36, acc: 6, grip: 5.5, mass: 1300, shape: 'antique', drive: 'rwd', cols: ['#1b1b1b', '#5b0f14', '#24402e', '#d8cfb0'] },
+  { id: 'police', n: 'Police Cruiser', L: 5.0, W: 1.92, H: 1.52, max: 62, acc: 11, grip: 8, mass: 1800, shape: 'police', drive: 'rwd', cols: ['#f4f4f4'], cop: true },
+  { id: 'sports', n: 'Sports Coupe', L: 4.45, W: 1.92, H: 1.24, max: 78, acc: 15, grip: 9, mass: 1350, shape: 'coupe', drive: 'rwd', cols: ['#c41e1e', '#f2c230', '#1d1f24', '#e8e8e8', '#2457c5'] },
+  { id: 'muscle', n: 'Muscle Car', L: 4.9, W: 1.94, H: 1.32, max: 70, acc: 13, grip: 6.8, mass: 1650, shape: 'muscle', drive: 'rwd', cols: ['#121417', '#7d1717', '#1b3b6f', '#d9d2c0', '#2f5d34'] },
+];
+export const TYPE_BY_ID: Record<string, number> = Object.fromEntries(CAR_TYPES.map((t, i) => [t.id, i]));
+/** shop vehicle -> car type */
+export const SHOP_MODEL: Record<string, string> = { hatch: 'hatch', sedan: 'sedan', wagon: 'wagon', suv: 'suv', pickup: 'pickup', sports: 'sports', muscle: 'muscle', police: 'police' };
+
+function vc(g: THREE.BufferGeometry, c: number[]) {
+  const n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set(c, i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
+}
+function boxG(sx: number, sy: number, sz: number, x: number, y: number, z: number, c: number[], rz?: number) { const g = new THREE.BoxGeometry(sx, sy, sz); if (rz) g.rotateZ(rz); g.translate(x, y, z); return vc(g, c); }
+function tumble(g: THREE.BufferGeometry, y0: number, y1: number, k: number, yb?: number, kb?: number) {
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i); let f = 1 - k * Math.min(1, Math.max(0, (y - y0) / (y1 - y0))); if (yb !== undefined && y < yb) f *= 1 - kb! * Math.min(1, Math.max(0, (yb - y) / 0.15)); p.setZ(i, p.getZ(i) * f); }
+  g.computeVertexNormals(); return g;
+}
+function extrudeSide(shape: THREE.Shape, width: number, bev: number) {
+  const d = Math.max(0.02, width - 2 * bev);
+  const g = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev, bevelOffset: -bev, bevelSegments: 3, curveSegments: 14 });
+  g.translate(0, 0, -d / 2); return g;
+}
+const clean = (g: THREE.BufferGeometry) => { const n = g.index ? g.toNonIndexed() : g; if (n.attributes.uv) n.deleteAttribute('uv'); if (n.attributes.uv1) n.deleteAttribute('uv1'); n.computeVertexNormals(); return n; };
+const merge = (gs: THREE.BufferGeometry[]) => mergeGeometries(gs.map(clean))!;
+
+export interface CarModel {
+  paint: THREE.BufferGeometry; glass: THREE.BufferGeometry; trim: THREE.BufferGeometry; interior: THREE.BufferGeometry;
+  head: THREE.BufferGeometry; tail: THREE.BufferGeometry; bar?: THREE.BufferGeometry;
+  wr: number; wf: number; wb: number; wz: number; hl: number; belt: number; seams: number[]; seat: THREE.Vector3; type: CarType;
+}
+
+export function buildCarModel(T: CarType): CarModel {
+  const L = T.L, Wd = T.W, H = T.H, s = T.shape; const hl = L / 2;
+  const gc = 0.27, wr = s === 'antique' ? 0.4 : s === 'muscle' || s === 'coupe' ? 0.36 : 0.35, ar = wr + 0.06;
+  const wf = hl - (s === 'pickup' ? 0.95 : s === 'antique' ? 0.85 : 0.82), wb = -hl + (s === 'pickup' ? 1.05 : s === 'wagon' || s === 'suv' ? 0.95 : 0.85);
+  const belt = s === 'suv' || s === 'pickup' ? 1.05 : s === 'roadster' ? 0.84 : s === 'coupe' ? 0.8 : s === 'muscle' ? 0.86 : 0.93;
+  const nose = s === 'suv' || s === 'pickup' ? 0.98 : s === 'roadster' || s === 'coupe' ? 0.68 : s === 'muscle' ? 0.82 : 0.8;
+  const xW = s === 'suv' || s === 'pickup' ? hl - 1.45 : s === 'roadster' ? hl - 1.75 : s === 'coupe' ? hl - 1.65 : s === 'muscle' ? hl - 1.85 : hl - 1.5;
+  const back = s === 'hatch' || s === 'wagon' || s === 'suv' ? 'box' : s === 'pickup' ? 'bed' : s === 'roadster' ? 'open' : 'trunk';
+  const xDeck = back === 'trunk' ? -hl + (s === 'coupe' ? 0.9 : 1.05) : s === 'hatch' ? -hl + 0.25 : -hl + 0.15;
+  const trunkY = back === 'trunk' ? belt + 0.03 : belt;
+  let seams = [xW - 0.02, xW - 1.15];
+  const paint: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], trim: THREE.BufferGeometry[] = [], inter: THREE.BufferGeometry[] = [];
+  const DK = [0.045, 0.045, 0.05], CH = [0.75, 0.76, 0.78], PL = [1.3, 1.3, 1.25], RB = [0.06, 0.06, 0.065], P1 = [1, 1, 1];
+  const head: THREE.BufferGeometry[] = [], tail: THREE.BufferGeometry[] = [];
+  let bar: THREE.BufferGeometry | undefined;
+  if (s === 'antique') {
+    paint.push(boxG(1.7, 0.55, 1.05, hl - 0.95, 0.98, 0, P1)); paint.push(tumble(boxG(1.75, 0.9, 1.62, -0.35, 1.25, 0, P1), 0.8, 1.7, 0.06)); paint.push(boxG(1.0, 0.5, 1.6, -hl + 0.6, 1.0, 0, P1));
+    for (const [x, z] of [[wf, 1], [wf, -1], [wb, 1], [wb, -1]]) { const sh = new THREE.Shape(); sh.absarc(0, 0, 0.56, 0, Math.PI, false); sh.absarc(0, 0, 0.46, Math.PI, 0, true); const g = new THREE.ExtrudeGeometry(sh, { depth: 0.34, bevelEnabled: false, curveSegments: 16 }); g.translate(x, wr, z * (Wd / 2 - 0.17) - 0.17); paint.push(vc(g, P1)); }
+    trim.push(boxG(L - 1.9, 0.05, 0.32, -0.05, 0.55, Wd / 2 - 0.16, DK), boxG(L - 1.9, 0.05, 0.32, -0.05, 0.55, -Wd / 2 + 0.16, DK));
+    glass.push(boxG(1.2, 0.45, 1.66, -0.3, 1.45, 0, DK)); trim.push(boxG(1.85, 0.07, 1.7, -0.35, 1.72, 0, DK));
+    trim.push(boxG(0.12, 0.5, 0.95, hl - 0.06, 1.0, 0, CH), boxG(0.08, 0.2, Wd - 0.1, hl, 0.55, 0, CH), boxG(0.08, 0.2, Wd - 0.1, -hl, 0.55, 0, CH));
+    trim.push(vc(new THREE.CylinderGeometry(0.36, 0.36, 0.16, 16).rotateZ(Math.PI / 2).translate(-hl - 0.1, 0.95, 0), DK));
+    glass.push(boxG(0.04, 0.42, 1.2, hl - 1.85, 1.5, 0, DK, -0.15));
+    for (const z of [1, -1]) { head.push(vc(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 14).rotateZ(Math.PI / 2).translate(hl - 0.05, 1.1, z * 0.62), [1, 1, 1])); tail.push(boxG(0.04, 0.1, 0.14, -hl + 0.02, 0.85, z * 0.55, [1, 1, 1])); }
+    addInterior(inter, -0.3, 0.8, Wd, 0.3);
+    return finish(T, { paint, glass, trim, inter, head, tail, wr, wf, wb, wz: Wd / 2 - 0.16, hl, belt: 1, seams: [], seat: new THREE.Vector3(-0.2, 1.1, 0.3) });
+  }
+  // lower body side profile with wheel arches
+  const sh = new THREE.Shape(); sh.moveTo(-hl + 0.2, gc);
+  sh.lineTo(wb - ar, gc); sh.absarc(wb, wr, ar, Math.PI, 0, true); sh.lineTo(wb + ar, gc); sh.lineTo(wf - ar, gc); sh.absarc(wf, wr, ar, Math.PI, 0, true); sh.lineTo(wf + ar, gc);
+  sh.lineTo(hl - 0.22, gc); sh.quadraticCurveTo(hl, gc, hl, 0.5); sh.lineTo(hl - 0.03, nose - 0.12); sh.quadraticCurveTo(hl - 0.05, nose, hl - 0.35, nose + 0.02); sh.lineTo(xW, belt);
+  if (back === 'trunk') { sh.lineTo(xDeck, belt); sh.lineTo(-hl + 0.4, trunkY); sh.quadraticCurveTo(-hl + 0.03, trunkY, -hl + 0.02, trunkY - 0.22); sh.lineTo(-hl, 0.5); }
+  else { sh.lineTo(-hl + 0.06, belt); sh.quadraticCurveTo(-hl, belt, -hl, belt - 0.12); sh.lineTo(-hl, 0.5); }
+  sh.quadraticCurveTo(-hl, gc, -hl + 0.2, gc);
+  paint.push(vc(tumble(extrudeSide(sh, Wd, 0.07), belt - 0.3, belt + 0.05, 0.05, 0.42, 0.04), P1));
+  for (const x of [wf, wb]) trim.push(vc(new THREE.CylinderGeometry(ar - 0.01, ar - 0.01, Wd - 0.16, 16, 1, true, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(x, wr, 0), [0.03, 0.03, 0.03]));
+  const roof = H, Wc = Wd - 0.24;
+  let cabinMid = xW - 1.2;
+  if (back !== 'open') {
+    let xRf: number, xRr: number, xRb: number;
+    if (back === 'trunk') { xRf = xW - (s === 'coupe' || s === 'muscle' ? 0.8 : 0.62); xRr = xDeck + (s === 'coupe' ? 0.75 : 0.55); xRb = xDeck; }
+    else if (back === 'bed') { xRf = xW - 0.5; xRr = xW - 1.6; xRb = xW - 1.72; }
+    else { xRf = xW - 0.62; xRr = -hl + 0.32; xRb = -hl + 0.1; }
+    if (s === 'hybrid') xRr = xDeck + 0.85;
+    cabinMid = (xRf + xRr) / 2;
+    const cs = new THREE.Shape(); cs.moveTo(xW - 0.02, belt - 0.04); cs.lineTo(xRf, roof - 0.07); cs.quadraticCurveTo(xRf - 0.1, roof, xRf - 0.25, roof); cs.lineTo(xRr + 0.18, roof); cs.quadraticCurveTo(xRr + 0.02, roof, xRr, roof - 0.08); cs.lineTo(xRb, belt - 0.04); cs.closePath();
+    glass.push(vc(tumble(extrudeSide(cs, Wc, 0.04), belt, roof, 0.18), DK));
+    const rl = xRf - 0.22 - (xRr + 0.14); paint.push(vc(tumble(new THREE.BoxGeometry(rl, 0.05, Wc * 0.84).translate((xRf - 0.22 + xRr + 0.14) / 2, roof + 0.012, 0), roof - 0.1, roof + 0.1, 0), P1));
+    const bx = (xRf + xRr) / 2 + (back === 'trunk' ? 0.15 : 0.25);
+    for (const z of [1, -1]) paint.push(boxG(0.09, roof - belt - 0.06, 0.03, bx, (roof + belt) / 2, z * ((Wc / 2) * 0.9), P1));
+    seams = back === 'bed' ? [xW - 0.02, xRb + 0.02] : back === 'trunk' ? [xW - 0.02, bx, xRr + 0.12, xDeck + 0.02] : [xW - 0.02, bx, xRr + 0.2];
+    if (back === 'box' || back === 'bed') for (const z of [1, -1]) paint.push(boxG(0.14, roof - belt - 0.06, 0.03, xRr + 0.06, (roof + belt) / 2, z * ((Wc / 2) * 0.88), P1));
+    if (back === 'bed') {
+      const bl = xRb - (-hl + 0.05); trim.push(boxG(bl, 0.04, Wd - 0.26, (xRb - hl + 0.05) / 2, belt + 0.004, 0, [0.08, 0.08, 0.08]));
+      for (const z of [1, -1]) paint.push(boxG(bl, 0.12, 0.07, (xRb - hl + 0.05) / 2, belt + 0.06, z * (Wd / 2 - 0.07), P1));
+      paint.push(boxG(0.07, 0.12, Wd - 0.1, -hl + 0.06, belt + 0.06, 0, P1));
+    }
+    if (s === 'muscle') { trim.push(boxG(0.7, 0.07, 0.5, hl - 0.85, nose + 0.06, 0, [0.04, 0.04, 0.045])); for (const z of [1, -1]) paint.push(boxG(2.6, 0.012, 0.22, 0, roof + 0.03, z * 0.17, [0.95, 0.95, 0.95])); }
+    if (s === 'coupe') { trim.push(boxG(0.12, 0.05, Wd - 0.3, -hl + 0.12, trunkY + 0.16, 0, [0.04, 0.04, 0.045])); for (const z of [1, -1]) trim.push(boxG(0.05, 0.16, 0.05, -hl + 0.15, trunkY + 0.07, z * 0.6, [0.04, 0.04, 0.045])); }
+  } else {
+    glass.push(boxG(0.04, 0.36, Wd - 0.34, xW - 0.08, belt + 0.16, 0, DK, -0.55)); trim.push(boxG(1.5, 0.03, Wd - 0.3, xW - 0.85, belt - 0.02, 0, [0.25, 0.14, 0.08]));
+    for (const z of [1, -1]) trim.push(boxG(0.5, 0.55, 0.55, xW - 1.15, belt + 0.05, z * 0.38, [0.35, 0.2, 0.12]));
+  }
+  for (const z of [1, -1]) {
+    paint.push(boxG(0.16, 0.1, 0.16, xW - 0.08, belt + 0.06, z * (Wd / 2 + 0.03), P1));
+    trim.push(boxG(0.14, 0.025, 0.02, xW - 0.55, belt - 0.12, z * (Wd / 2 - 0.005), CH), boxG(0.14, 0.025, 0.02, xW - 1.5, belt - 0.12, z * (Wd / 2 - 0.005), CH));
+  }
+  trim.push(boxG(0.16, 0.17, Wd - 0.1, hl - 0.05, 0.43, 0, RB), boxG(0.16, 0.17, Wd - 0.1, -hl + 0.05, 0.43, 0, RB));
+  trim.push(boxG(0.04, 0.15, Wd * 0.44, hl - 0.015, nose - 0.25, 0, [0.02, 0.02, 0.025]), boxG(0.045, 0.02, Wd * 0.46, hl - 0.012, nose - 0.17, 0, CH));
+  trim.push(boxG(0.02, 0.12, 0.34, hl + 0.035, 0.47, 0, PL), boxG(0.02, 0.12, 0.34, -hl - 0.035, 0.6, 0, PL));
+  trim.push(boxG(Math.max(0.2, wf - wb - 2 * ar - 0.1), 0.08, Wd + 0.004, (wf + wb) / 2, gc + 0.05, 0, DK));
+  trim.push(vc(new THREE.CylinderGeometry(0.035, 0.035, 0.12, 8).rotateZ(Math.PI / 2).translate(-hl - 0.02, 0.32, -Wd * 0.3), [0.3, 0.3, 0.32]));
+  if (s === 'muscle' || s === 'coupe') trim.push(vc(new THREE.CylinderGeometry(0.045, 0.045, 0.12, 8).rotateZ(Math.PI / 2).translate(-hl - 0.02, 0.32, Wd * 0.3), [0.3, 0.3, 0.32]));
+  if (s === 'police') {
+    trim.push(boxG(2.2, 0.42, Wd + 0.012, xW - 1.05, 0.66, 0, [0.02, 0.02, 0.025])); trim.push(boxG(0.1, 0.32, Wd * 0.55, hl + 0.1, 0.55, 0, [0.03, 0.03, 0.03]));
+    const bxp = (xW - 0.6 + xDeck + 0.55) / 2 - 0.25;
+    trim.push(boxG(0.5, 0.06, 1.0, bxp, roof + 0.06, 0, [0.06, 0.06, 0.06]));
+    bar = mergeGeometries([clean(boxG(0.32, 0.11, 0.38, bxp, roof + 0.14, -0.27, [0.1, 0.2, 1])), clean(boxG(0.32, 0.11, 0.38, bxp, roof + 0.14, 0.27, [1, 0.08, 0.08]))])!;
+  }
+  const tY = back === 'trunk' ? trunkY - 0.13 : belt - 0.14;
+  for (const z of [1, -1]) {
+    const hg = new THREE.SphereGeometry(0.13, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateZ(-Math.PI / 2).scale(0.5, 0.6, 1.25).translate(hl - 0.07, nose - 0.11, z * (Wd / 2 - 0.3));
+    head.push(vc(hg, [1, 1, 1]));
+    tail.push(boxG(0.04, 0.1, 0.32, -hl + 0.02, tY, z * (Wd / 2 - 0.25), [1, 1, 1]));
+  }
+  addInterior(inter, cabinMid, belt, Wd, xW);
+  return finish(T, { paint, glass, trim, inter, head, tail, bar, wr, wf, wb, wz: Wd / 2 - 0.16, hl, belt, seams, seat: new THREE.Vector3(cabinMid + 0.1, belt - 0.1, 0.38) });
+}
+
+function addInterior(inter: THREE.BufferGeometry[], mid: number, belt: number, Wd: number, xW: number) {
+  const SEAT = [0.07, 0.065, 0.06], DASH = [0.05, 0.05, 0.055], FLOOR = [0.09, 0.085, 0.08];
+  inter.push(boxG(2.2, 0.04, Wd - 0.3, mid - 0.2, 0.36, 0, FLOOR));
+  for (const z of [0.38, -0.38]) {
+    inter.push(boxG(0.5, 0.14, 0.5, mid + 0.15, belt - 0.42, z, SEAT), boxG(0.12, 0.62, 0.48, mid - 0.12, belt - 0.12, z, SEAT, 0.15), boxG(0.1, 0.16, 0.26, mid - 0.17, belt + 0.28, z, SEAT, 0.1));
+  }
+  inter.push(boxG(0.5, 0.14, Wd - 0.4, mid - 0.75, belt - 0.42, 0, SEAT), boxG(0.12, 0.6, Wd - 0.4, mid - 1.0, belt - 0.12, 0, SEAT, 0.12));
+  inter.push(boxG(0.45, 0.28, Wd - 0.3, xW - 0.3, belt - 0.12, 0, DASH));
+  const sw = new THREE.TorusGeometry(0.19, 0.025, 8, 24).rotateY(Math.PI / 2).rotateZ(0.45).translate(xW - 0.62, belt - 0.02, 0.38);
+  inter.push(vc(sw, [0.03, 0.03, 0.03]));
+  inter.push(boxG(0.06, 0.12, 0.3, xW - 0.5, belt + 0.02, 0.38, [0.2, 0.5, 0.9]));
+}
+
+function finish(T: CarType, o: any): CarModel {
+  return {
+    paint: merge(o.paint), glass: merge(o.glass), trim: merge(o.trim), interior: merge(o.inter),
+    head: merge(o.head), tail: merge(o.tail), bar: o.bar, wr: o.wr, wf: o.wf, wb: o.wb, wz: o.wz, hl: o.hl, belt: o.belt, seams: o.seams, seat: o.seat, type: T,
+  };
+}
+
+export function wheelGeo(wr = 0.35, chrome = false) {
+  const k = wr / 0.35;
+  const prof = [[0.2, -0.12], [0.3, -0.12], [0.335, -0.095], [0.345, 0], [0.335, 0.095], [0.3, 0.12], [0.2, 0.12]].map((p) => new THREE.Vector2(p[0] * k, p[1]));
+  const tire = vc(new THREE.LatheGeometry(prof, 24).rotateX(Math.PI / 2), [0.04, 0.04, 0.045]);
+  const rimC = chrome ? [0.95, 0.95, 0.97] : [0.6, 0.62, 0.66];
+  const parts = [tire, vc(new THREE.CylinderGeometry(0.215 * k, 0.215 * k, 0.05, 22).rotateX(Math.PI / 2).translate(0, 0, 0.085), [0.28, 0.29, 0.31])];
+  for (let i = 0; i < 5; i++) parts.push(vc(new THREE.BoxGeometry(0.035, 0.2 * k, 0.03).translate(0, 0.1 * k, 0).rotateZ((i * Math.PI * 2) / 5).translate(0, 0, 0.115), rimC));
+  parts.push(vc(new THREE.CylinderGeometry(0.205 * k, 0.205 * k, 0.02, 22, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.11), rimC));
+  parts.push(vc(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10).rotateX(Math.PI / 2).translate(0, 0, 0.125), [0.8, 0.8, 0.82]));
+  parts.push(vc(new THREE.CylinderGeometry(0.16 * k, 0.16 * k, 0.02, 16).rotateX(Math.PI / 2).translate(0, 0, 0.02), [0.35, 0.32, 0.3]));
+  return merge(parts);
+}
+
+// ------------------------------------------------------------------ materials
+export function paintMaterial(seams: number[], belt: number, hl: number) {
+  const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.06, envMapIntensity: 1 });
+  const sv = new THREE.Vector4(...[0, 1, 2, 3].map((i) => (seams[i] !== undefined ? seams[i] : -99)));
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uSeam = { value: sv }; sh.uniforms.uBelt = { value: belt }; sh.uniforms.uHood = { value: hl - 0.4 }; sh.uniforms.uWet = U.wet;
+    sh.vertexShader = 'varying vec3 vMP;varying vec3 vMN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvMP=position;vMN=normal;');
+    sh.fragmentShader = 'uniform vec4 uSeam;uniform float uBelt;uniform float uHood;uniform float uWet;varying vec3 vMP;varying vec3 vMN;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+    {float side=step(.55,abs(vMN.z));float g=0.;for(int i=0;i<4;i++){float s=uSeam[i];g=max(g,(1.-smoothstep(.004,.011,abs(vMP.x-s)))*step(.33,vMP.y)*step(vMP.y,uBelt-.02));}
+     g*=side;float top=step(.6,vMN.y);g=max(g,top*(1.-smoothstep(.004,.011,abs(vMP.x-uHood)))*step(.3,abs(vMP.z)));
+     g=max(g,top*(1.-smoothstep(.004,.012,abs(abs(vMP.z)-.55)))*step(uHood,vMP.x)*.6);
+     float crease=side*(1.-smoothstep(.0,.02,abs(vMP.y-(uBelt-.2))));
+     diffuseColor.rgb*=1.-g*.75;diffuseColor.rgb*=1.+crease*.18;
+     float sill=side*smoothstep(.42,.36,vMP.y);diffuseColor.rgb*=1.-sill*.25;}`);
+  };
+  m.customProgramCacheKey = () => 'carpaint';
+  return m;
+}
+export const glassMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.03, metalness: 0.2, transmission: 0, transparent: true, opacity: 0.55, envMapIntensity: 1.6, depthWrite: false });
+export const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.35, envMapIntensity: 0.8 });
+export const interiorMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 });
+export const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2d8, emissiveIntensity: 0, roughness: 0.1, metalness: 0.4 });
+export const tailMat = new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1a10, emissiveIntensity: 0.4, roughness: 0.3 });

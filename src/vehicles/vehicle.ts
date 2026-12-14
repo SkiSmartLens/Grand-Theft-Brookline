@@ -1,0 +1,190 @@
+// Drivable cars: Rapier's raycast vehicle controller (suspension, tyre friction, weight transfer)
+// under Ivaan's car models, plus damage, smoke, fire, explosions, lights and a horn-free siren.
+import * as THREE from 'three';
+import { RAPIER, Physics, G, groups } from '../physics/physics';
+import { CAR_TYPES, CarType, buildCarModel, wheelGeo, paintMaterial, glassMat, trimMat, interiorMat, headMat, tailMat, CarModel } from './carModels';
+import { clamp } from '../core/math';
+import { glbCar } from './glbCars';
+
+export interface CarMods { engine: number; turbo: boolean; brakes: boolean; tires: boolean; suspension: boolean; armor: boolean; nitro: boolean; paint?: string; rims?: boolean; tint?: boolean; matte?: boolean }
+export const NO_MODS: CarMods = { engine: 0, turbo: false, brakes: false, tires: false, suspension: false, armor: false, nitro: false };
+
+const models = new Map<number, CarModel>();
+function modelFor(t: number) { let m = models.get(t); if (!m) { m = buildCarModel(CAR_TYPES[t]); models.set(t, m); } return m; }
+const wheelCache = new Map<string, THREE.BufferGeometry>();
+function wheel(wr: number, chrome: boolean) { const k = wr + ':' + chrome; let g = wheelCache.get(k); if (!g) { g = wheelGeo(wr, chrome); wheelCache.set(k, g); } return g; }
+const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.5 });
+
+export interface DriveInput { throttle: number; brake: number; steer: number; handbrake: boolean; nitro: boolean }
+
+export class Vehicle {
+  T: CarType; M: CarModel;
+  body: RAPIER.RigidBody; ctrl: RAPIER.DynamicRayCastVehicleController; collider: RAPIER.Collider;
+  group = new THREE.Group(); chassis = new THREE.Group(); wheels: THREE.Object3D[] = [];
+  paint: THREE.MeshPhysicalMaterial; head: THREE.Mesh; tail: THREE.Mesh; bar?: THREE.Mesh; glassMesh: THREE.Mesh;
+  health = 100; dead = false; burning = 0; nitroFuel = 1; lightsOn = false; siren = false;
+  steer = 0; rpm = 0; braking = false; driver: string | null = null; remote = false;
+  id: string; color: string; mods: CarMods;
+  private conn: number[][]; private wr = 0.35; private glb = false; private rest = 0.3; private yOff = 0;
+  private prev = { p: new THREE.Vector3(), q: new THREE.Quaternion() }; private cur = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  smokeT = 0; lastImpact = 0; onDamage?: (amount: number) => void;
+  netTarget: { p: THREE.Vector3; q: THREE.Quaternion; v: THREE.Vector3; t: number } | null = null;
+
+  constructor(public phys: Physics, type: number, x: number, y: number, z: number, rot: number, opts: { id: string; color?: string; mods?: CarMods; remote?: boolean }) {
+    this.T = CAR_TYPES[type]; this.M = modelFor(type); this.id = opts.id; this.remote = !!opts.remote;
+    this.mods = { ...NO_MODS, ...(opts.mods || {}) };
+    this.color = opts.mods?.paint || opts.color || this.T.cols[0];
+    const T = this.T, M = this.M;
+    // ---- visual
+    this.paint = paintMaterial(M.seams, M.belt, M.hl);
+    this.applyPaint();
+    const glb = glbCar(T.id);
+    if (glb) {
+      // ready-made model: clone it, give this car its own paint, glass and light materials
+      const car = glb.template.clone(true); let glass: THREE.Mesh | null = null, head: THREE.Mesh | null = null, tail: THREE.Mesh | null = null;
+      const gm = new THREE.MeshPhysicalMaterial({ color: 0x1a1f24, roughness: 0.02, metalness: 0.1, transparent: true, opacity: this.mods.tint ? 0.9 : 0.5, envMapIntensity: 1.8, depthWrite: false });
+      this.paint = new THREE.MeshPhysicalMaterial({ roughness: 0.3, metalness: 0.55, clearcoat: 0.9, clearcoatRoughness: 0.05, envMapIntensity: 1.1 }); this.applyPaint();
+      const hm = headMat.clone(), tm = tailMat.clone();
+      car.traverse((o: any) => {
+        if (!o.isMesh) return; const nm = (o.material as THREE.Material).name;
+        if (/^Paint 1/.test(nm)) o.material = this.paint;
+        else if (nm === 'Glass') { o.material = gm; o.castShadow = false; glass = glass || o; }
+        else if (nm === 'Headlight') { o.material = hm; head = head || o; }
+        else if (nm === 'Brakelight') { o.material = tm; tail = tail || o; }
+      });
+      this.chassis.add(car);
+      const dummy = () => { const o = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); o.visible = false; this.chassis.add(o); return o; };
+      this.glassMesh = glass || dummy(); this.head = head || dummy(); this.tail = tail || dummy();
+      if (!head) this.head.material = hm; if (!tail) this.tail.material = tm;
+      this.conn = glb.conn; this.wr = glb.wr; this.glb = true;
+      for (let i = 0; i < 4; i++) this.wheels.push(car.getObjectByName('pivot' + i)!);
+    } else {
+    const paintGeo = M.paint.clone(); const pc = paintGeo.attributes.color as THREE.BufferAttribute; for (let i = 0; i < pc.count; i++) pc.setXYZ(i, 1, 1, 1);
+    const add = (g: THREE.BufferGeometry, m: THREE.Material, shadow = true) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; o.receiveShadow = true; this.chassis.add(o); return o; };
+    add(paintGeo, this.paint); this.glassMesh = add(M.glass, this.mods.tint ? glassMat.clone() : glassMat, false); add(M.trim, trimMat); add(M.interior, interiorMat, false);
+    if (this.mods.tint) { (this.glassMesh.material as THREE.MeshPhysicalMaterial).opacity = 0.88; }
+    this.head = add(M.head, headMat.clone(), false); this.tail = add(M.tail, tailMat.clone(), false);
+    if (M.bar) this.bar = add(M.bar, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), false);
+    const wg = wheel(M.wr, !!this.mods.rims);
+    this.conn = [[M.wf, M.wz], [M.wf, -M.wz], [M.wb, M.wz], [M.wb, -M.wz]];
+    for (let i = 0; i < 4; i++) { const w = new THREE.Mesh(wg, wheelMat); w.castShadow = true; if (this.conn[i][1] < 0) w.scale.z = -1; this.chassis.add(w); this.wheels.push(w); }
+    }
+    this.group.add(this.chassis); this.group.name = 'car ' + T.id;
+
+    // ---- physics
+    if (!glb) this.wr = M.wr;
+    const mass = T.mass * (this.mods.armor ? 1.12 : 1);
+    const bd = (this.remote ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.dynamic()).setTranslation(x, y + 0.9, z).setRotation({ x: 0, y: Math.sin(rot / 2), z: 0, w: Math.cos(rot / 2) })
+      .setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.6)
+      .setAdditionalMassProperties(mass, { x: 0, y: 0.42, z: 0 }, { x: mass * 0.55, y: mass * 1.5, z: mass * 1.25 }, { x: 0, y: 0, z: 0, w: 1 });
+    this.body = phys.world.createRigidBody(bd);
+    const hh = (T.H - 0.35) / 2 - 0.05;
+    this.collider = phys.world.createCollider(RAPIER.ColliderDesc.roundCuboid(T.L / 2 - 0.12, hh - 0.08, T.W / 2 - 0.12, 0.1).setTranslation(0, 0.35 + hh, 0).setDensity(0).setFriction(0.35).setRestitution(0.15)
+      .setCollisionGroups(groups(G.VEH, 0xffff)).setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(mass * 9), this.body);
+    this.ctrl = phys.world.createVehicleController(this.body);
+    const susp = this.mods.suspension ? 1.2 : 1, grip = (T.grip / 7) * (this.mods.tires ? 1.18 : 1);
+    for (const [cx, cz] of this.conn) {
+      this.ctrl.addWheel({ x: cx, y: 0.55, z: cz }, { x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 1 }, this.rest, this.wr);
+      const i = this.ctrl.numWheels() - 1;
+      this.ctrl.setWheelSuspensionStiffness(i, 30 * susp); this.ctrl.setWheelSuspensionCompression(i, 4.2 * susp); this.ctrl.setWheelSuspensionRelaxation(i, 3.4 * susp);
+      this.ctrl.setWheelMaxSuspensionTravel(i, 0.24); this.ctrl.setWheelFrictionSlip(i, 2.4 * grip); this.ctrl.setWheelSideFrictionStiffness(i, 1.35 * grip);
+      this.ctrl.setWheelMaxSuspensionForce(i, mass * 40);
+    }
+    this.yOff = 0.55 - this.rest * 0.75 - this.wr;
+    this.snap();
+  }
+
+  applyPaint() {
+    this.paint.color.set(this.color);
+    if (this.mods.matte) { this.paint.clearcoat = 0; this.paint.roughness = 0.75; }
+    if (this.mods.paint === '#c9a13b') { this.paint.metalness = 0.95; this.paint.roughness = 0.22; }
+  }
+  setColor(c: string) { this.color = c; this.applyPaint(); }
+
+  get maxSpeed() { return this.T.max * (1 + this.mods.engine * 0.08 + (this.mods.turbo ? 0.06 : 0)); }
+  speed() { return this.ctrl.currentVehicleSpeed(); }
+
+  /** one fixed physics step */
+  drive(h: number, inp: DriveInput) {
+    if (this.dead) inp = { throttle: 0, brake: 0, steer: 0, handbrake: true, nitro: false };
+    const T = this.T; const v = this.speed(); const vmax = this.maxSpeed;
+    const steerMax = clamp(0.62 - Math.abs(v) * 0.0085, 0.16, 0.62);
+    this.steer += clamp(inp.steer * steerMax - this.steer, -h * 3.2, h * 3.2);
+    let force = 0; let brake = 0;
+    const mass = this.body.mass();
+    const acc = T.acc * (1 + this.mods.engine * 0.12 + (this.mods.turbo ? 0.15 : 0)) * (this.health < 25 ? 0.55 : 1);
+    const nitro = inp.nitro && this.mods.nitro && this.nitroFuel > 0;
+    if (nitro) this.nitroFuel = Math.max(0, this.nitroFuel - h * 0.25); else this.nitroFuel = Math.min(1, this.nitroFuel + h * 0.04);
+    if (inp.throttle > 0) {
+      if (v < -1) brake = 1; else force = acc * mass * inp.throttle * Math.max(0, 1 - Math.max(0, v) / (vmax * (nitro ? 1.25 : 1))) * (nitro ? 1.7 : 1);
+    }
+    if (inp.brake > 0) { if (v > 1) brake = inp.brake; else force = -acc * mass * 0.45 * inp.brake * (v < -12 ? 0 : 1); }
+    if (!inp.throttle && !inp.brake) brake = 0.05;
+    this.braking = brake > 0.2;
+    const brakeF = brake * mass * (this.mods.brakes ? 0.058 : 0.045);
+    const driven = T.drive === 'fwd' ? [0, 1] : T.drive === 'rwd' ? [2, 3] : [0, 1, 2, 3];
+    for (let i = 0; i < 4; i++) {
+      this.ctrl.setWheelSteering(i, i < 2 ? this.steer : 0);
+      this.ctrl.setWheelEngineForce(i, driven.includes(i) ? force / driven.length : 0);
+      const hb = inp.handbrake && i >= 2;
+      this.ctrl.setWheelBrake(i, hb ? mass * 0.08 : brakeF);
+      const grip = (T.grip / 7) * (this.mods.tires ? 1.18 : 1);
+      this.ctrl.setWheelSideFrictionStiffness(i, (hb ? 0.45 : 1.35) * grip);
+    }
+    // downforce and anti-flip help at speed
+    const lv = this.body.linvel();
+    this.body.addForce({ x: 0, y: -Math.abs(v) * mass * 0.04, z: 0 }, true);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.rotation() as any);
+    if (up.y < 0.3 && Math.hypot(lv.x, lv.z) < 2) { this.flipT = (this.flipT || 0) + h; if (this.flipT > 2.5) this.unflip(); } else this.flipT = 0;
+    this.ctrl.updateVehicle(h, undefined, groups(G.VEH, G.WORLD | G.VEH | G.PROP), (c) => c.parent() !== this.body);
+    this.rpm = clamp(Math.abs(v) / vmax, 0, 1);
+  }
+  private flipT = 0;
+  unflip() { const p = this.body.translation(); const r = this.yaw(); this.body.setTranslation({ x: p.x, y: p.y + 1.5, z: p.z }, true); this.body.setRotation({ x: 0, y: Math.sin(r / 2), z: 0, w: Math.cos(r / 2) }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.flipT = 0; }
+  yaw() { const q = this.body.rotation(); return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)); }
+
+  damage(n: number) {
+    if (this.dead) return; const a = n * (this.mods.armor ? 0.55 : 1);
+    this.health = Math.max(0, this.health - a); this.onDamage?.(a);
+    // dents: darken and roughen the paint as it takes hits
+    this.paint.roughness = Math.min(0.8, 0.38 + (100 - this.health) * 0.004); this.paint.clearcoat = Math.max(0, 0.8 - (100 - this.health) * 0.008);
+  }
+
+  /** before physics: remember the previous pose for interpolation */
+  snap() { this.prev.p.copy(this.cur.p); this.prev.q.copy(this.cur.q); const t = this.body.translation(), q = this.body.rotation(); this.cur.p.set(t.x, t.y, t.z); this.cur.q.set(q.x, q.y, q.z, q.w); }
+
+  /** after physics: place the meshes */
+  render(alpha: number, night: number, dt: number, time: number) {
+    if (this.remote && this.netTarget) {
+      // remote cars: interpolated from snapshots, body kinematic-ish
+      const nt = this.netTarget; this.group.position.lerp(nt.p, 1 - Math.exp(-12 * dt)); this.group.quaternion.slerp(nt.q, 1 - Math.exp(-12 * dt));
+      this.body.setNextKinematicTranslation(this.group.position); this.body.setNextKinematicRotation(this.group.quaternion);
+    } else {
+      this.group.position.lerpVectors(this.prev.p, this.cur.p, alpha); this.group.quaternion.slerpQuaternions(this.prev.q, this.cur.q, alpha);
+    }
+    this.chassis.position.y = this.yOff;
+    const n = this.ctrl.numWheels();
+    for (let i = 0; i < n; i++) {
+      const w = this.wheels[i]; const sl = this.remote ? this.rest * 0.75 : this.ctrl.wheelSuspensionLength(i) ?? this.rest;
+      w.position.set(this.conn[i][0], 0.55 - sl - this.yOff, this.conn[i][1]);
+      w.rotation.set(0, i < 2 ? (this.remote ? 0 : this.ctrl.wheelSteering(i) ?? 0) : 0, 0, 'YXZ');
+      const spin = this.remote ? 0 : -(this.ctrl.wheelRotation(i) ?? 0);
+      w.rotateZ(this.glb || this.conn[i][1] >= 0 ? spin : -spin);
+    }
+    (this.head.material as THREE.MeshStandardMaterial).emissiveIntensity = this.lightsOn || night > 0.4 ? 6 : 0;
+    (this.tail.material as THREE.MeshStandardMaterial).emissiveIntensity = this.braking ? 5 : night > 0.4 ? 1.5 : 0.3;
+    if (this.bar) this.bar.visible = !this.siren || Math.sin(time * 14) > 0;
+    if (this.dead) this.paint.color.setRGB(0.05, 0.05, 0.05);
+  }
+
+  pos() { return this.group.position; }
+
+  dispose(scene: THREE.Object3D) {
+    scene.remove(this.group);
+    this.phys.world.removeVehicleController(this.ctrl);
+    this.phys.world.removeRigidBody(this.body);
+    this.paint.dispose();
+  }
+}
+
+export function typeIndex(id: string) { const i = CAR_TYPES.findIndex((t) => t.id === id); return i < 0 ? 0 : i; }

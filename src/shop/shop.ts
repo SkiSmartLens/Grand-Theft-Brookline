@@ -1,0 +1,83 @@
+// The in-game shop, opened with I. The game keeps running behind it.
+import { CATEGORIES, ITEMS, Item, ITEM, WEAPONS, Category, levelForXp } from '../../shared/catalog';
+import { ProfileStore } from './profile';
+
+const ICON: Record<Category, string> = { weapons: '🔫', ammo: '🎯', vehicles: '🚗', upgrades: '🔧', paint: '🎨', clothing: '👕', cosmetics: '🧢', progression: '🏠' };
+const money = (n: number) => '$' + n.toLocaleString('en-US');
+
+export interface ShopHooks { spawnVehicle(model: string): void; selectWeapon(id: string): void; consume(id: string): void; click(): void; cash(): void; denied(): void }
+
+export class Shop {
+  el: HTMLElement; open = false; cat: Category = 'weapons'; private sel: string | null = null; private msgT = 0;
+  constructor(public store: ProfileStore, public hooks: ShopHooks) {
+    this.el = document.createElement('div'); this.el.id = 'shop'; this.el.className = 'hidden';
+    this.el.innerHTML = `<div class="shop-panel"><header><div class="shop-title">Brookline Supply Co.</div><div class="shop-wallet"><span id="shop-money"></span><span id="shop-level"></span></div><button class="shop-x" title="Close (I or Esc)">✕</button></header>
+      <nav id="shop-tabs"></nav><div class="shop-body"><div id="shop-grid"></div><aside id="shop-detail"></aside></div><footer id="shop-msg">Press I or Esc to close. The game keeps running.</footer></div>`;
+    document.body.appendChild(this.el);
+    this.el.querySelector('.shop-x')!.addEventListener('click', () => this.toggle(false));
+    const tabs = this.el.querySelector('#shop-tabs')!;
+    for (const c of CATEGORIES) { const b = document.createElement('button'); b.dataset.cat = c.id; b.innerHTML = `<span>${ICON[c.id]}</span>${c.label}`; b.onclick = () => { this.cat = c.id; this.sel = null; hooks.click(); this.render(); }; tabs.appendChild(b); }
+    store.on(() => this.open && this.render());
+    addEventListener('keydown', (e) => { if (!this.open) return; if (e.code === 'Escape') { this.toggle(false); e.preventDefault(); } if (e.code.startsWith('Digit')) { const i = +e.code.slice(5) - 1; const c = CATEGORIES[i]; if (c) { this.cat = c.id; this.sel = null; this.render(); } } });
+  }
+  toggle(v = !this.open) { this.open = v; this.el.classList.toggle('hidden', !v); if (v) { document.exitPointerLock?.(); this.render(); } }
+
+  private status(it: Item) {
+    const p = this.store.profile; const lvl = levelForXp(p.xp);
+    if (it.stack) return { owned: false, count: p.counts[it.id] ?? 0, locked: (it.level ?? 1) > lvl };
+    return { owned: p.owned.includes(it.id), count: 0, locked: (it.level ?? 1) > lvl };
+  }
+  private equippedSlot(it: Item): string | null {
+    const d = it.data || {}; if (d.slot) return d.slot as string;
+    if (it.cat === 'paint') return d.paint !== undefined ? 'paint' : d.rims ? 'rims' : 'tint';
+    return null;
+  }
+
+  render() {
+    const p = this.store.profile; const lvl = levelForXp(p.xp);
+    this.el.querySelector('#shop-money')!.textContent = money(p.money);
+    this.el.querySelector('#shop-level')!.textContent = `Level ${lvl}`;
+    this.el.querySelectorAll('#shop-tabs button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.cat === this.cat));
+    const grid = this.el.querySelector('#shop-grid')!; grid.innerHTML = '';
+    for (const it of ITEMS.filter((i) => i.cat === this.cat)) {
+      const s = this.status(it); const slot = this.equippedSlot(it); const eq = slot && p.equip[slot] === it.id;
+      const c = document.createElement('button'); c.className = 'shop-card' + (this.sel === it.id ? ' sel' : '') + (s.locked ? ' locked' : '') + (s.owned ? ' owned' : '');
+      c.innerHTML = `<div class="sc-ic">${ICON[it.cat]}</div><div class="sc-n">${it.name}</div><div class="sc-p">${s.owned ? (eq ? 'Equipped' : 'Owned') : s.locked ? 'Level ' + it.level : money(it.price)}</div>${it.stack ? `<div class="sc-c">have ${s.count}</div>` : ''}`;
+      c.onclick = () => { this.sel = it.id; this.hooks.click(); this.render(); };
+      c.ondblclick = () => this.primary(it);
+      grid.appendChild(c);
+    }
+    const det = this.el.querySelector('#shop-detail')! as HTMLElement;
+    const it = this.sel ? ITEM[this.sel] : null;
+    if (!it) { det.innerHTML = `<div class="sd-empty">Pick an item to see details.<br><br><b>Tips</b><br>Weapons: 1–7 or mouse wheel to switch.<br>Vehicles you own: press V to have one delivered.<br>Upgrades apply to every car you drive.</div>`; return; }
+    const s = this.status(it); const slot = this.equippedSlot(it); const eq = slot && p.equip[slot] === it.id;
+    const w = it.data?.weapon ? WEAPONS[it.data.weapon as string] : null;
+    const stats = w ? `<div class="sd-stats">${bar('Damage', (w.dmg * w.pellets) / 220)}${bar('Fire rate', Math.min(1, 0.07 / w.rof * 1.2))}${bar('Range', Math.min(1, w.range / 700))}${bar('Accuracy', 1 - Math.min(1, w.spread * 12))}<div class="sd-ammo">Magazine ${w.mag || '—'} · ${w.ammo ? ITEM[w.ammo]?.name.replace(/ x\d+$/, '') : 'no ammo'}</div></div>` : '';
+    let btn = '';
+    if (s.locked) btn = `<button disabled>Unlocks at level ${it.level}</button>`;
+    else if (it.stack) btn = `<button class="buy">Buy for ${money(it.price)}</button>` + ((it.id === 'armor' || it.id === 'medkit') && s.count > 0 ? `<button class="use">Use one (${s.count})</button>` : '');
+    else if (!s.owned) btn = `<button class="buy" ${p.money < it.price ? 'disabled' : ''}>Buy for ${money(it.price)}</button>`;
+    else if (it.cat === 'vehicles') btn = `<button class="use">Deliver it here</button>`;
+    else if (it.cat === 'weapons') btn = `<button class="use">Hold it</button>`;
+    else if (slot) btn = `<button class="use">${eq ? 'Take off' : 'Equip'}</button>`;
+    else btn = `<button disabled>Owned</button>`;
+    det.innerHTML = `<div class="sd-ic">${ICON[it.cat]}</div><h3>${it.name}</h3><p>${it.desc}</p>${stats}<div class="sd-act">${btn}</div>`;
+    det.querySelector('.buy')?.addEventListener('click', () => this.buy(it));
+    det.querySelector('.use')?.addEventListener('click', () => this.use(it));
+  }
+  private primary(it: Item) { const s = this.status(it); if (!s.owned || it.stack) this.buy(it); else this.use(it); }
+  private async buy(it: Item) {
+    const r = await this.store.buy(it.id);
+    if (r.ok) { this.hooks.cash(); this.msg(`Bought ${it.name}.`); const w = it.data?.weapon as string | undefined; if (w) this.hooks.selectWeapon(w); }
+    else { this.hooks.denied(); this.msg(r.reason || 'Could not buy that.'); }
+  }
+  private use(it: Item) {
+    const slot = this.equippedSlot(it); const p = this.store.profile;
+    if (it.cat === 'vehicles') { this.hooks.spawnVehicle(it.data!.model as string); this.toggle(false); return; }
+    if (it.cat === 'weapons') { this.hooks.selectWeapon(it.data!.weapon as string); this.msg(`Holding ${it.name}.`); return; }
+    if (it.id === 'armor' || it.id === 'medkit') { this.hooks.consume(it.id); return; }
+    if (slot) { this.store.equip(slot, p.equip[slot] === it.id ? null : it.id); this.hooks.click(); }
+  }
+  msg(t: string) { const m = this.el.querySelector('#shop-msg')!; m.textContent = t; clearTimeout(this.msgT); this.msgT = window.setTimeout(() => (m.textContent = 'Press I or Esc to close. The game keeps running.'), 3500); }
+}
+function bar(label: string, v: number) { return `<div class="sd-bar"><span>${label}</span><i><b style="width:${Math.round(Math.max(0.04, Math.min(1, v)) * 100)}%"></b></i></div>`; }

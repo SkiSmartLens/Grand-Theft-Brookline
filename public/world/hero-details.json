@@ -1,0 +1,106 @@
+{
+  "_comment": "Facade details for the hand-built hero houses. Footprint, height and roof planes come from the building data. Facts marked in 'source' come from public real-estate listings (Redfin, Compass); colours and trim the listings don't state are best guesses until checked against a photo. Colours are CSS hex. frontEdge picks which footprint edge is the front (leave out to face the named street). porch: portico | farmer | stoop. sidingType: clapboard | shingle | brick | stucco. entry: front | side. garage: number of bays. garrison: second floor overhangs the first. brickFront: brick street wall. deck: back deck with railing and stairs. Photo-matched fields: doorAt (0 left end to 1 right end of the front, seen from the street), stone [[from,to,topAboveFloor]], bigWindow, coveredPorch [from,to,depth], stepRails, sunporch left|right, dormer, lampPost, picketFence, ironRails, shed left|right, shrubs small|large. walk: concrete | flagstone. garageDoor colour, garageWide (one wide door), garageGlass (glass row), garageRoof (overhang), entryBay [from,to], bigTree [along 0..1, metres out].",
+  "conant28": {
+    "street": "Conant Road",
+    "sidingType": "clapboard",
+    "siding": "#7a3530",
+    "trim": "#f7f6f1",
+    "shutters": null,
+    "door": "#f4f4f0",
+    "roof": "#45484c",
+    "foundation": "#8a8478",
+    "porch": "stoop",
+    "floors": 2,
+    "chimney": "none",
+    "note": "Front matched to the owner's second photo (Dec 14), which replaces the first: barn-red horizontal clapboard with white trim, a white vertical entry bay with stacked windows, white-railed front steps at the left, lamp post, attached two-car garage at the right with one wide maroon door, a row of glass panels and a small shingled roof over it, asphalt driveway, big oak at the right front corner, dense shrubs.",
+    "style": "Contemporary with attached two-car garage",
+    "entry": "front",
+    "deck": true,
+    "source": "Listing facts (Redfin, sold 2014): side-entrance colonial built 1936, white wood-frame exterior, granite foundation, shingle roof, corner lot, no garage with a paved drive, deck off the dining room over the back yard, third-floor primary suite under the roof.",
+    "doorAt": 0.12,
+    "lampPost": true,
+    "shrubs": "large",
+    "stepRails": true,
+    "entryBay": [
+      0.2,
+      0.33
+    ],
+    "garage": 2,
+    "garageSide": "right",
+    "garageWide": true,
+    "garageGlass": true,
+    "garageRoof": true,
+    "garageDoor": "#4a1f27",
+    "bigTree": [
+      0.97,
+      4.5
+    ]
+  },
+  "intervale20": {
+    "street": "Intervale Road",
+    "sidingType": "clapboard",
+    "siding": "#7b8070",
+    "trim": "#f6f6f2",
+    "shutters": "#3a4244",
+    "door": "#f4f4f0",
+    "roof": "#6a6d70",
+    "foundation": "#8f897e",
+    "porch": "portico",
+    "floors": 2,
+    "chimney": "none",
+    "note": "Front matched to the owner's photo (Dec 14): sage-green siding, dark shutters, stone around the middle window, attached one-car garage on the left with a white-railed covered porch beside it, entry portico with railed steps on the right, curved asphalt drive, white picket fence. The listing's word Garrison is kept in source; the photo shows no overhang, so it is off.",
+    "style": "Colonial, 1930",
+    "garrison": false,
+    "garage": 1,
+    "source": "Listing facts (Compass, Trulia): Garrison style built 1930, two stories, green wood-frame exterior, shingle roof, attached one-car garage, porch and deck, 0.43-acre lot set high above the road.",
+    "garageSide": "left",
+    "doorAt": 0.8,
+    "stepRails": true,
+    "coveredPorch": [
+      0.3,
+      0.52,
+      1.9
+    ],
+    "stone": [
+      [
+        0.53,
+        0.68,
+        2.6
+      ]
+    ],
+    "picketFence": true,
+    "shrubs": "large"
+  },
+  "bellingham6": {
+    "street": "Bellingham Drive",
+    "style": "Raised ranch, 1950",
+    "sidingType": "clapboard",
+    "siding": "#ece7d8",
+    "trim": "#ffffff",
+    "shutters": "#5a4a3c",
+    "door": "#f2f0ea",
+    "roof": "#8b7560",
+    "foundation": "#8a8478",
+    "porch": "stoop",
+    "floors": 1,
+    "brickFront": false,
+    "garage": 2,
+    "chimney": "left",
+    "source": "Listing facts (Redfin, sold 2006): single-story brick-front house built 1950, frame and brick, shingle roof, attached two-car garage, paved driveway, two fireplaces, private road.",
+    "note": "Front matched to the owner's photo (Dec 14): cream siding, wide picture window, stone veneer on the lower front, tan-brown shingle roof, flagstone walk with black iron railings at the street, lamp post, big rhododendrons, garage on the right. Address from the Overture record for 6 Bellingham Drive (earlier versions said 1 Bellingham Drive).",
+    "stone": [
+      [
+        0.0,
+        0.62,
+        0.55
+      ]
+    ],
+    "bigWindow": 0.27,
+    "doorAt": 0.55,
+    "garageSide": "right",
+    "lampPost": true,
+    "ironRails": true,
+    "shrubs": "large",
+    "walk": "flagstone"
+  }
+}

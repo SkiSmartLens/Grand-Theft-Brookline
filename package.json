@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 8080",
-    "build": "vite build",
+    "build": "node scripts/textures.mjs && vite build",
     "build:dev": "vite build --mode development",
     "preview": "vite preview --host 0.0.0.0 --port 8080",
     "server": "node --experimental-strip-types server/index.ts",
     "typecheck": "tsc --noEmit",
     "world": "cd pipeline && python3 -m gtb_pipeline build",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "textures": "node scripts/textures.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

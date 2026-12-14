@@ -1,0 +1,671 @@
+// The game: wires the renderer, streamed world, physics, player, cars, weapons, shop, HUD and
+// multiplayer together and runs the frame loop.
+import * as THREE from 'three';
+import { loadTextures, type Slot } from './render/textures';
+import { Gfx, Weather } from './render/renderer';
+import { U } from './render/materials';
+import { Input } from './core/input';
+import { Audio } from './core/audio';
+import { loadSettings, Settings } from './core/settings';
+import { Physics, RAPIER, G, groups } from './physics/physics';
+import { Streamer, ParkedCar } from './world/streamer';
+import { HeroHouse, HeroSite } from './world/hero';
+import { Region } from './world/region';
+import { Showcase } from './world/showcase';
+import { loadCarModels } from './vehicles/glbCars';
+import { Player } from './player/player';
+import { Avatar, lookFromEquip } from './player/avatar';
+import { CameraRig } from './player/camera';
+import { Vehicle, DriveInput, typeIndex } from './vehicles/vehicle';
+import { CAR_TYPES } from './vehicles/carModels';
+import { Weapons, weaponModel, Hit } from './weapons/weapons';
+import { WEAPONS, ITEM, WeaponDef } from '../shared/catalog';
+import type { NetPlayer, NetVehicle, S2C, PlayerLook } from '../shared/protocol';
+import { ProfileStore } from './shop/profile';
+import { Shop } from './shop/shop';
+import { Hud, Blip } from './ui/hud';
+import { Net } from './net/net';
+
+const BASE = (import.meta as any).env?.BASE_URL ?? './';
+const WORLD = BASE + 'world/';
+const IDLE: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: true, nitro: false };
+const SAFEHOUSES: Record<string, { label: string; x: number; z: number }> = {
+  village: { label: 'Brookline Village safehouse', x: 5492.1, z: 2625.5 },
+  coolidge: { label: 'Coolidge Corner loft', x: 5281.3, z: 1599.2 },
+};
+
+interface Remote { id: string; name: string; avatar: Avatar; body: RAPIER.RigidBody; collider: RAPIER.Collider; weapon: string; lookKey: string; last: THREE.Vector3; speed: number; inCar: boolean }
+interface Pickup { mesh: THREE.Object3D; x: number; y: number; z: number; amount: number }
+interface StreetPt { x: number; z: number; s: number; dir: number }
+/** Coolidge Corner Theatre (290 Harvard St, Overture address point) and the old game's start, 40 m east and 60 m south of it */
+const THEATRE = { x: 5191.3, z: 1554.0 };
+const START = new THREE.Vector3(THEATRE.x + 40, 0, THEATRE.z + 60);
+const CORNER = { x: 5281.3, z: 1599.2 }; // Coolidge Corner (Beacon St and Harvard St)
+interface Wreck { v: Vehicle; t: number }
+
+function el<T extends HTMLElement = HTMLElement>(id: string) { return document.getElementById(id) as T; }
+function progress(msg: string, k?: number) { const m = el('load-msg'); if (m) m.textContent = msg; const b = el('load-bar'); if (b && k !== undefined) b.style.width = Math.round(k * 100) + '%'; }
+
+export class Game {
+  settings: Settings = loadSettings();
+  canvas = el<HTMLCanvasElement>('game');
+  gfx!: Gfx; input!: Input; phys!: Physics; streamer!: Streamer; player!: Player; cam!: CameraRig; weapons!: Weapons;
+  audio = new Audio(); store!: ProfileStore; shop!: Shop; hud!: Hud; net!: Net;
+  heroes: HeroHouse[] = []; showcase: Showcase | null = null; regions = new Map<string, Region>();
+  car: Vehicle | null = null; vehicles = new Map<string, Vehicle>(); wrecks: Wreck[] = []; delivered: string | null = null;
+  remotes = new Map<string, Remote>(); colliderToRemote = new Map<number, string>(); colliderToVehicle = new Map<number, string>();
+  weapon = 'pistol'; mag: Record<string, number> = {}; reloadT = 0; fireT = 0; aiming = false; scoped = false;
+  pickups: Pickup[] = []; streetGrid = new Map<string, StreetPt[]>(); streetNames: string[] = [];
+  home = new THREE.Vector3(); homeYaw = 0;
+  private vid = 0; private lastVel = new THREE.Vector3(); private airT = 0; private deadT = 0; private time = 0; private wxT = 200; private incomeT = 60;
+  private hudT = 0; private fps = 0; private frames = 0; private fpsT = 0; private pickupT = 0; private helpT = 18; private prevT = performance.now();
+  private waitGround = true; private shopWasOpen = false;
+
+  async start() {
+    progress('Starting the physics engine', 0.05);
+    if (!document.createElement('canvas').getContext('webgl2')) throw new Error('This browser has no WebGL 2, which the game needs.');
+    this.phys = await Physics.create();
+    this.gfx = new Gfx(this.canvas, this.settings);
+    this.textures = loadTextures(this.gfx.renderer.capabilities.getMaxAnisotropy()); // photo textures, if any were dropped in
+    this.input = new Input(this.canvas);
+    this.cam = new CameraRig(this.gfx.camera, this.phys, this.settings.fov);
+    this.audio.setVolume(this.settings.volume);
+
+    this.streamer = new Streamer(WORLD, this.phys); this.streamer.detail = [CORNER.x, CORNER.z, 260];
+    this.streamer.radius = this.settings.tileRadius; this.streamer.physicsRadius = 1;
+    await this.streamer.init((s) => progress(s, 0.15));
+    this.gfx.scene.add(this.streamer.root);
+    this.indexStreets();
+
+    const W = this.streamer.world.bounds[2] + 33, H = this.streamer.world.bounds[3] + 33;
+    this.hud = new Hud(W, H, WORLD + 'overview.webp');
+    const name = this.settings.name || 'Player' + Math.floor(Math.random() * 900 + 100);
+    this.store = new ProfileStore(name);
+    this.weapons = new Weapons(this.phys, {
+      vehicleOf: (c) => this.colliderToVehicle.get(c.handle) ?? null,
+      playerOf: (c) => this.colliderToRemote.get(c.handle) ?? null,
+    });
+    this.weapons.onExplode = (at, owner, local, w) => this.explosion(at, WEAPONS[w]?.splash ?? 8, WEAPONS[w]?.dmg ?? 200, local);
+    this.gfx.scene.add(this.weapons.group);
+
+    // hero houses
+    progress('Building 28 Conant Road, 20 Intervale Road and Bellingham', 0.4);
+    const details = await (await fetch(WORLD + 'hero-details.json')).json().catch(() => ({}));
+    for (const site of this.streamer.world.heroSites as HeroSite[]) {
+      const h = new HeroHouse(site, details[site.id] ?? {}).build(this.streamer.terrain, this.streamer.streets, this.phys);
+      this.heroes.push(h); this.gfx.scene.add(h.group);
+    }
+    // start where Ivaan's version starts: it takes the street nearest a point 40 m east and 60 m
+    // south of the Coolidge Corner Theatre (290 Harvard St) and steps onto the sidewalk. That street
+    // is Beacon Street, so the player starts on the north sidewalk of Beacon Street a few steps west
+    // of the Harvard Street corner, facing Coolidge Corner.
+    if (!this.streetNames.length) this.indexStreets();
+    this.home.copy(START); this.homeYaw = 0;
+    {
+      const p = this.nearestStreet(START.x, START.z, 150);
+      if (p) {
+        const dx = Math.cos(p.dir), dz = Math.sin(p.dir); const t = (START.x - p.x) * dx + (START.z - p.z) * dz;
+        const cx = p.x + dx * t, cz = p.z + dz * t; const w = (this.streamer.streets?.streets?.[p.s]?.w ?? 12) / 2 + 2.2;
+        let nx = -dz, nz = dx; if (nx * (THEATRE.x - cx) + nz * (THEATRE.z - cz) < 0) { nx = -nx; nz = -nz; }
+        this.home.set(cx + nx * w, 0, cz + nz * w);
+        this.homeYaw = Math.atan2(CORNER.x - this.home.x, CORNER.z - this.home.z);
+      }
+    }
+
+    // the most detailed part of the map: 300 m around the start
+    await loadCarModels(BASE);
+    const show = await (await fetch(WORLD + 'showcase.json')).json().catch(() => null);
+    if (show?.places) this.showcase = new Showcase(show, { phys: this.phys, terrain: this.streamer.terrain, scene: this.gfx.scene, streets: this.streamer.streets, nearestStreet: (x, z, r) => this.nearestStreet(x, z, r) });
+
+    // stream the neighbourhood before dropping the player in
+    const focus = this.home.clone();
+    const t0 = performance.now();
+    while (!this.streamer.groundReady(focus.x, focus.z) && performance.now() - t0 < 60000) {
+      this.streamer.update(focus, 0.05, 0, 0);
+      progress(`Streaming the neighbourhood (${this.streamer.loadedCount()} tiles ready, ${this.streamer.pendingCount()} to go)`, 0.5 + Math.min(0.45, this.streamer.loadedCount() * 0.05));
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    this.player = new Player(this.phys, this.home.x, this.groundY(this.home.x, this.home.z), this.home.z);
+    this.player.yaw = this.homeYaw; this.cam.yaw = this.homeYaw; this.cam.pitch = 0.12;
+    this.gfx.scene.add(this.player.avatar.root);
+    this.store.on((p) => {
+      this.player.avatar.dress(lookFromEquip(p.equip));
+      if (!this.store.weapons().includes(this.weapon)) this.selectWeapon('fists');
+    });
+    this.selectWeapon(this.store.weapons().includes('pistol') ? 'pistol' : 'fists');
+
+    this.shop = new Shop(this.store, {
+      spawnVehicle: (m) => this.deliverCar(m), selectWeapon: (w) => this.selectWeapon(w), consume: (id) => this.consume(id),
+      click: () => this.audio.click(), cash: () => this.audio.cash(), denied: () => this.audio.click(),
+    });
+    this.setupHud();
+    this.setupNet(name);
+
+    addEventListener('resize', () => this.gfx.resize());
+    const wake = () => this.audio.start();
+    addEventListener('pointerdown', wake); addEventListener('keydown', wake);
+    el('loading')?.classList.add('done');
+    setTimeout(() => el('loading')?.remove(), 900);
+    this.hud.help('Click to play · WASD move · F take a parked car · I shop · M map · Esc menu');
+    this.hud.toast('You start on Beacon Street at Coolidge Corner, where Ivaan\'s version starts. The three detailed houses are in the Esc menu under Travel.');
+    (window as any).gtb = this; // for testing from the console
+    // ?capture: no animation loop; a test driver calls advance() to step the game and grab a frame
+    if (new URLSearchParams(location.search).has('capture')) return;
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /** Test hook (with ?capture): run n game ticks of dt seconds, render the last one, return it as a JPEG data URL. */
+  noRender = false;
+  textures: Promise<Slot[]> = Promise.resolve([]);
+  advance(n = 1, dt = 1 / 30, render = true) {
+    for (let i = 0; i < n; i++) { this.noRender = !render || i < n - 1; this.time += dt; try { this.tick(dt); } catch (e) { console.error(e); } this.input.endFrame(); }
+    this.noRender = false; if (!render) return '';
+    return (this.gfx.renderer.domElement as HTMLCanvasElement).toDataURL('image/jpeg', 0.92);
+  }
+
+  // ------------------------------------------------------------------ setup helpers
+  private setupHud() {
+    const h = this.hud;
+    h.onChat = (t) => { if (this.net.online) this.net.send({ t: 'chat', text: t }); else h.chat('You', t); };
+    h.onSettings = (s) => {
+      this.settings = s; this.gfx.applySettings(); this.streamer.radius = s.tileRadius;
+      this.cam.baseFov = s.fov; this.audio.setVolume(s.volume); if (s.name) { this.net.name = s.name; this.store.profile.name = s.name; }
+    };
+    h.onTeleport = (x, z) => { const p = this.nearestStreet(x, z, 400) ?? { x, z, dir: 0, s: -1 }; this.teleport(p.x, p.z, Math.PI / 2 - p.dir); h.toggleBig(false); };
+    h.onMenuAction = (a) => {
+      if (a === 'resume') { this.menu(false); return; }
+      if (a === 'public') { this.net.connect(); this.menu(false); return; }
+      if (a === 'private') { const code = Math.random().toString(36).slice(2, 7).toUpperCase(); this.net.connect(code, true); this.hud.toast(`Private session ${code}. Friends join with that code.`); this.menu(false); return; }
+      if (a === 'join') { const code = prompt('Session code')?.trim().toUpperCase(); if (code) { this.net.connect(code, true); this.menu(false); } return; }
+      if (a.startsWith('tp:')) { this.travel(a.slice(3)); this.menu(false); }
+    };
+  }
+
+  private setupNet(name: string) {
+    const n = (this.net = new Net(name));
+    n.onStatus = (s) => this.hud.net(s);
+    n.onProfile = (p) => { this.store.online = true; this.store.set(p); };
+    this.store.remoteBuy = (id) => n.buy(id);
+    this.store.remoteEquip = (slot, item) => n.send({ t: 'equip', slot, item });
+    n.onMsg = (m) => this.onNet(m);
+    const q = new URLSearchParams(location.search);
+    if (q.get('offline') === null) n.connect(q.get('room')?.toUpperCase() || undefined, !!q.get('room'));
+    else this.hud.net('Offline');
+  }
+
+  private indexStreets() {
+    const S = this.streamer.streets; if (!S) return;
+    this.streetNames = S.streets.map((s: any) => s.n);
+    for (const e of S.edges as number[][]) {
+      const si = e[2];
+      for (let i = 3; i + 3 < e.length; i += 2) {
+        const x = e[i], z = e[i + 1], x2 = e[i + 2], z2 = e[i + 3]; const len = Math.hypot(x2 - x, z2 - z); const dir = Math.atan2(z2 - z, x2 - x);
+        for (let d = 0; d < len; d += 12) { const px = x + Math.cos(dir) * d, pz = z + Math.sin(dir) * d; const k = Math.floor(px / 100) + ',' + Math.floor(pz / 100); let a = this.streetGrid.get(k); if (!a) this.streetGrid.set(k, (a = [])); a.push({ x: px, z: pz, s: si, dir }); }
+      }
+    }
+  }
+  nearestStreet(x: number, z: number, r = 60): StreetPt | null {
+    let best: StreetPt | null = null, bd = r * r; const R = Math.ceil(r / 100);
+    for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) for (const p of this.streetGrid.get(Math.floor(x / 100) + i + ',' + (Math.floor(z / 100) + j)) ?? []) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; best = p; } }
+    return best;
+  }
+  groundY(x: number, z: number) {
+    const r = this.phys.ray({ x, y: 400, z }, { x: 0, y: -1, z: 0 }, 800, groups(G.WORLD, G.WORLD | G.PROP));
+    return r ? r.p.y : this.streamer.terrain.height(x, z);
+  }
+
+  // ------------------------------------------------------------------ frame
+  private frame(now: number) {
+    requestAnimationFrame((t) => this.frame(t));
+    const dt = Math.min(0.1, (now - this.prevT) / 1000); this.prevT = now; this.time += dt;
+    try { this.tick(dt); } catch (e) { console.error(e); }
+    this.input.endFrame();
+  }
+
+  private uiOpen() { return this.shop.open || this.hud.menuOpen || this.hud.chatting || this.hud.bigMap; }
+
+  private tick(dt: number) {
+    const I = this.input; const P = this.player;
+    I.enabled = !this.uiOpen();
+
+    // ---- one-shot keys
+    if (I.hit('Escape')) { if (this.hud.bigMap) this.hud.toggleBig(false); else if (!this.shopWasOpen && !this.shop.open && !this.hud.chatting) this.menu(!this.hud.menuOpen); }
+    this.shopWasOpen = this.shop.open;
+    if (!this.hud.menuOpen && !this.hud.chatting) {
+      if (I.hit('KeyI')) { this.shop.toggle(); this.audio.click(); }
+      if (I.hit('KeyM') && !this.shop.open) this.hud.toggleBig();
+    }
+    if (I.enabled) {
+      if (I.hit('KeyT', 'Enter')) this.hud.openChat();
+      if (I.hit('KeyF')) this.car ? this.exitCar() : this.tryEnter();
+      if (I.hit('KeyV')) { const own = this.store.profile.owned.find((id) => id.startsWith('v_') && id === this.store.profile.equip.vehicle) ?? this.store.profile.owned.find((id) => id.startsWith('v_')); if (own) this.deliverCar(ITEM[own].data!.model as string); else this.hud.toast('You do not own a car yet. Buy one in the shop (I), or press F next to a parked car.'); }
+      if (I.hit('KeyH') && this.car) { if (this.car.T.id === 'police') this.car.siren = !this.car.siren; else this.car.lightsOn = !this.car.lightsOn; }
+      if (I.hit('Tab') && this.car) this.cam.cycleCar();
+      if (I.hit('KeyR') && !this.car) this.reload();
+      const owned = this.ownedWeapons();
+      for (let d = 1; d <= 7; d++) if (I.hit('Digit' + d)) { const inSlot = owned.filter((w) => WEAPONS[w].slot === d - 1); if (inSlot.length) this.selectWeapon(inSlot[(inSlot.indexOf(this.weapon) + 1) % inSlot.length]); }
+      if (I.mouse.wheel && !this.car && !this.scoped) { const i = owned.indexOf(this.weapon); this.selectWeapon(owned[(i + I.mouse.wheel + owned.length) % owned.length]); }
+    }
+    if (I.locked && I.enabled) this.cam.mouse(I.mouse.dx, I.mouse.dy, this.settings.mouseSens, this.settings.invertY);
+
+    // ---- waiting for the ground under us to stream in
+    const fp = this.car ? this.car.pos() : P.pos;
+    const ready = this.streamer.groundReady(fp.x, fp.z) || this.inRegion(fp);
+    if (!ready && !this.waitGround) { this.waitGround = true; this.hud.help('Loading this part of Brookline…'); }
+    if (ready && this.waitGround) { this.waitGround = false; if (!this.car) { const y = this.groundY(P.pos.x, P.pos.z); if (P.pos.y < y + 0.5 || P.pos.y > y + 40) P.teleport(P.pos.x, y, P.pos.z); } this.hud.help(''); }
+
+    // ---- input to the player or the car
+    const wantAim = I.enabled && I.mouse.right && !this.car && !P.dead;
+    const def = WEAPONS[this.weapon]; this.aiming = wantAim && def.slot > 0; this.scoped = this.aiming && !!def.scope;
+    const move = { fwd: I.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']), right: I.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']), sprint: I.down('ShiftLeft', 'ShiftRight'), jump: I.hit('Space'), crouch: I.down('KeyC', 'ControlLeft'), camYaw: this.cam.footYaw(), aiming: this.aiming };
+    const drive: DriveInput = { throttle: I.down('KeyW', 'ArrowUp') ? 1 : 0, brake: I.down('KeyS', 'ArrowDown') ? 1 : 0, steer: I.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']), handbrake: I.down('Space'), nitro: I.down('ShiftLeft', 'ShiftRight') };
+    let jumped = move.jump;
+    const locals = [...this.vehicles.values()].filter((v) => !v.remote);
+
+    // ---- physics
+    if (!this.waitGround) {
+      this.phys.advance(dt, (h) => {
+        for (const v of locals) { v.snap(); v.drive(h, v === this.car && !P.dead ? drive : IDLE); }
+        if (!this.car) { P.step(h, { ...move, jump: jumped }); jumped = false; }
+      });
+    } else if (this.car) { const p = this.car.body.translation(); this.car.body.setTranslation({ x: p.x, y: Math.max(p.y, this.streamer.terrain.height(p.x, p.z) + 0.6), z: p.z }, true); this.car.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+    const alpha = this.phys.alpha;
+
+    // ---- car state, crashes, stunts
+    if (this.car) {
+      const lv = this.car.body.linvel(); const v = new THREE.Vector3(lv.x, lv.y, lv.z);
+      const dv = v.distanceTo(this.lastVel); this.lastVel.copy(v);
+      if (dv > 7 && !this.waitGround) { this.car.damage((dv - 7) * 3.2); this.audio.crash(dv); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
+      let air = true; for (let i = 0; i < 4; i++) if (this.car.ctrl.wheelIsInContact(i)) air = false;
+      if (air) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
+      this.audio.engine(true, this.car.rpm, drive.throttle);
+    } else this.audio.engine(false);
+
+    // ---- render positions
+    for (const v of this.vehicles.values()) v.render(alpha, this.gfx.nightness, dt, this.time);
+    if (!this.car) P.render(alpha, dt, this.aiming, this.cam.pitch);
+    else P.avatar.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, seated: true });
+    this.syncRemotes(dt);
+
+    // ---- camera
+    if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.T.L, this.car.body);
+    else this.cam.onFoot(dt, P.eye(), this.aiming, this.scoped, P.body);
+    P.avatar.root.visible = !(this.scoped && !this.car) && !(this.car && this.cam.carView === 'interior');
+
+    // ---- weapons
+    this.fireT -= dt;
+    if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.finishReload(); }
+    if (!this.car && !P.dead && I.enabled && I.locked && !this.waitGround) {
+      const want = def.auto ? I.mouse.left : I.mouse.leftPressed;
+      if (want && this.fireT <= 0 && this.reloadT <= 0) this.shoot(def);
+    }
+    this.weapons.update(dt, this.car ? this.car.body : P.body);
+
+    // ---- world
+    const focus = this.car ? this.car.pos() : P.pos;
+    this.streamer.update(focus, dt, this.gfx.nightness, U.time.value);
+    this.gfx.update(dt, focus);
+    for (const h of this.heroes) h.update(this.gfx.nightness);
+    this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
+    this.updateWrecks(dt);
+    this.updatePickups(dt, focus);
+    this.updateEconomy(dt);
+    this.updateWeather(dt);
+
+    // ---- death
+    if (P.dead) {
+      if (this.deadT === 0) { this.hud.dead(true); if (this.car) this.exitCar(true); }
+      this.deadT += dt; if (this.deadT > 4.5) this.respawn();
+    }
+
+    // ---- network
+    this.netTick(dt);
+
+    // ---- HUD
+    this.frames++; this.fpsT += dt; if (this.fpsT >= 1) { this.fps = this.frames; this.frames = 0; this.fpsT = 0; }
+    this.hudT -= dt; this.helpT -= dt; if (this.helpT < 0 && this.helpT > -1 && !this.waitGround) { this.hud.help(''); this.helpT = -2; }
+    if (this.hudT <= 0) { this.hudT = 0.1; this.drawHud(focus); }
+
+    if (!this.noRender) this.gfx.render();
+  }
+
+  private menu(v: boolean) { this.hud.menu(v, this.settings, { room: this.net.room, players: this.remotes.size + 1, online: this.net.online }); }
+  private inRegion(p: THREE.Vector3) { for (const r of this.regions.values()) if (Math.hypot(p.x - r.center.x, p.z - r.center.z) < 1600) return true; return false; }
+
+  // ------------------------------------------------------------------ HUD
+  private drawHud(focus: THREE.Vector3) {
+    const P = this.player; const p = this.store.profile; const def = WEAPONS[this.weapon];
+    const reserve = def.ammo ? this.store.count(def.ammo) : 0;
+    const ammo = def.ammo ? (this.reloadT > 0 ? 'reloading…' : `${this.mag[this.weapon] ?? 0} / ${reserve}`) : '';
+    this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
+      loc: this.locationName(focus), clock: this.gfx.clock(), speed: this.car ? this.car.speed() : null, nitro: this.car && this.car.mods.nitro ? this.car.nitroFuel : null, aiming: this.aiming, scoped: this.scoped, fps: this.settings.showFps ? this.fps : undefined });
+    const blips: Blip[] = [];
+    for (const h of this.heroes) blips.push({ x: h.site.x, z: h.site.z, color: '#ffd84a', label: h.site.label, size: 6 });
+    for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
+    for (const v of this.vehicles.values()) if (!v.remote && v !== this.car) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
+    for (const r of this.remotes.values()) blips.push({ x: r.avatar.root.position.x, z: r.avatar.root.position.z, color: '#ff5a5a', label: r.name, size: 5 });
+    for (const id of p.owned) { const sh = ITEM[id]?.data?.safehouse as string | undefined; if (sh && SAFEHOUSES[sh]) blips.push({ x: SAFEHOUSES[sh].x, z: SAFEHOUSES[sh].z, color: '#c58cff', label: SAFEHOUSES[sh].label, size: 6 }); }
+    // heading: map rotates so the way we face points up. Forward on foot is (sin yaw, cos yaw); north is -z.
+    const yaw = this.car ? this.car.yaw() + Math.PI / 2 : this.cam.footYaw();
+    this.hud.drawMap(focus.x, focus.z, Math.PI - yaw, blips);
+  }
+
+  locationName(p: THREE.Vector3) {
+    for (const h of this.heroes) if (Math.hypot(p.x - h.site.x, p.z - h.site.z) < 45) return h.site.label;
+    for (const r of this.regions.values()) if (Math.hypot(p.x - r.center.x, p.z - r.center.z) < 1600) return r.info.label;
+    const s = this.nearestStreet(p.x, p.z, 50); const street = s ? this.streetNames[s.s] : '';
+    let place = '', bd = 1e12; for (const pl of this.streamer.world.pois?.places ?? []) { const d = (pl.x - p.x) ** 2 + (pl.z - p.z) ** 2; if (d < bd) { bd = d; place = pl.n; } }
+    if (bd > 1200 * 1200) place = 'Brookline';
+    return street ? `${street} · ${place}` : place;
+  }
+
+  // ------------------------------------------------------------------ weapons
+  ownedWeapons() { return this.store.weapons().filter((w) => WEAPONS[w]).sort((a, b) => WEAPONS[a].slot - WEAPONS[b].slot); }
+  selectWeapon(id: string) {
+    if (!WEAPONS[id] || (!this.store.weapons().includes(id) && id !== 'fists')) return;
+    this.weapon = id; this.reloadT = 0;
+    this.player?.avatar.setWeapon(weaponModel(id));
+    if (this.mag[id] === undefined && WEAPONS[id].ammo) { this.mag[id] = 0; this.finishReload(true); }
+  }
+  private reload() { const d = WEAPONS[this.weapon]; if (!d.ammo || (this.mag[this.weapon] ?? 0) >= d.mag) return; if (this.store.count(d.ammo) <= 0) { this.hud.toast(`No ${ITEM[d.ammo]?.name ?? 'ammo'} left. Buy more in the shop (I).`); return; } this.reloadT = d.reload; this.audio.click(); }
+  private finishReload(instant = false) {
+    const d = WEAPONS[this.weapon]; if (!d.ammo) return; const have = this.mag[this.weapon] ?? 0;
+    const n = Math.min(d.mag - have, this.store.count(d.ammo)); if (n <= 0) return;
+    this.useItem(d.ammo, n); this.mag[this.weapon] = have + n; if (!instant) this.audio.click();
+  }
+  private useItem(id: string, n: number) { this.store.useCount(id, n); if (this.store.online) this.net.send({ t: 'use', item: id, n }); }
+  consume(id: string) {
+    if (this.store.count(id) <= 0) { this.hud.toast('You have none. Buy one first.'); return; }
+    if (id === 'medkit') { if (this.player.health >= 100) { this.hud.toast('Health is already full.'); return; } this.player.health = 100; }
+    if (id === 'armor') { if (this.player.armor >= 100) { this.hud.toast('Armor is already full.'); return; } this.player.armor = 100; }
+    this.useItem(id, 1); this.audio.cash(); this.hud.toast(id === 'medkit' ? 'Health restored.' : 'Armor on.', 'good');
+  }
+
+  private shoot(d: WeaponDef) {
+    const P = this.player;
+    if (d.ammo) {
+      if ((this.mag[this.weapon] ?? 0) <= 0) { this.audio.click(); this.fireT = 0.25; this.reload(); return; }
+      this.mag[this.weapon]--;
+    }
+    this.fireT = d.rof;
+    const dir = this.cam.aimDir(); const eye = P.eye();
+    // aim at what the crosshair is over, then fire from the gun
+    const camHit = this.phys.ray(this.gfx.camera.position, dir, d.range + 20, groups(G.WORLD | G.VEH | G.PLAYER | G.PED | G.PROP, 0xffff), P.body);
+    const target = camHit ? new THREE.Vector3(camHit.p.x, camHit.p.y, camHit.p.z) : this.gfx.camera.position.clone().addScaledVector(dir, d.range);
+    const right = new THREE.Vector3(-Math.cos(this.cam.footYaw()), 0, Math.sin(this.cam.footYaw()));
+    const muzzle = d.slot === 0 ? eye.clone() : eye.clone().addScaledVector(right, -0.28).add(new THREE.Vector3(0, -0.15, 0)).addScaledVector(dir, 0.6);
+    const aimDir = target.clone().sub(muzzle).normalize();
+    const moving = Math.hypot(P.vel.x, P.vel.z) > 1;
+    const spread = (this.aiming ? 0.5 : 1.2) * (moving ? 1.6 : 1) * (P.crouch ? 0.7 : 1);
+    this.audio.shot(d.sound);
+    if (d.slot === 0) P.punchT = 0.3;
+    if (d.projectile === 'rocket') {
+      this.weapons.launchRocket(muzzle, aimDir, this.net.you || 'me', true);
+      this.net.send({ t: 'shot', w: d.id, o: v3(muzzle), d: v3(aimDir) });
+    } else {
+      const hits: Hit[] = this.weapons.fire(d, muzzle, aimDir, P.body, spread);
+      if (d.slot > 0) this.weapons.shotFx(d, muzzle, hits);
+      const perPlayer = new Map<string, number>();
+      for (const h of hits) {
+        if (h.kind === 'vehicle' && h.id) { const v = this.vehicles.get(h.id); if (v && !v.remote) { v.damage(d.dmg * 0.18); this.carCheck(v); } }
+        if (h.kind === 'player' && h.id) perPlayer.set(h.id, (perPlayer.get(h.id) ?? 0) + 1);
+      }
+      if (perPlayer.size) this.hud.hitMarker();
+      const first = hits.find((h) => h.kind !== 'none');
+      if (perPlayer.size) for (const [id, n] of perPlayer) this.net.send({ t: 'shot', w: d.id, o: v3(muzzle), d: v3(aimDir), hit: id, n, at: first ? v3(first.point) : undefined });
+      else this.net.send({ t: 'shot', w: d.id, o: v3(muzzle), d: v3(aimDir), at: first ? v3(first.point) : undefined });
+    }
+    this.cam.pitch -= d.recoil * (this.aiming ? 0.6 : 1);
+  }
+
+  /** splash damage and impulses from an explosion at `at` */
+  explosion(at: THREE.Vector3, radius: number, dmg: number, local: boolean) {
+    const P = this.player; this.audio.boom(at.distanceTo(this.gfx.camera.position));
+    if (!this.car) { const d = P.pos.distanceTo(at); if (d < radius) { this.hurtMe(dmg * (1 - d / radius) ** 1.2); P.vel.addScaledVector(P.pos.clone().sub(at).normalize(), 12 * (1 - d / radius)).add(new THREE.Vector3(0, 5 * (1 - d / radius), 0)); } }
+    // parked cars nearby become real physics cars so they can be thrown
+    for (let i = 0; i < 6; i++) {
+      const c = this.streamer.nearestParked(at.x, at.z, radius); if (!c) break;
+      this.wakeParked(c);
+    }
+    for (const v of this.vehicles.values()) {
+      if (v.remote) continue; const p = v.pos(); const d = p.distanceTo(at); if (d > radius * 1.3) continue;
+      const k = 1 - d / (radius * 1.3); const m = v.body.mass(); const dir = p.clone().sub(at).normalize();
+      v.body.applyImpulse({ x: dir.x * m * 9 * k, y: m * (5 + 6 * k), z: dir.z * m * 9 * k }, true);
+      v.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * m * 4 * k, y: (Math.random() - 0.5) * m * 2 * k, z: (Math.random() - 0.5) * m * 4 * k }, true);
+      v.damage(dmg * 0.75 * k); this.carCheck(v);
+      if (v === this.car) this.hurtMe(dmg * 0.25 * k);
+    }
+    void local;
+  }
+  private wakeParked(c: ParkedCar) {
+    this.streamer.take(c);
+    const id = this.newVid(); const v = new Vehicle(this.phys, c.type, c.x, c.y - 0.9 + 0.35, c.z, c.rot, { id, color: c.color });
+    this.addVehicle(v); return v;
+  }
+  /** blow up a car whose health reached zero */
+  carCheck(v: Vehicle) {
+    if (v.dead || v.health > 0) return;
+    v.dead = true; v.burning = 1; const at = v.pos().clone().add(new THREE.Vector3(0, 0.8, 0));
+    this.weapons.explode(at, 1.3); this.wrecks.push({ v, t: 0 });
+    if (v === this.car) { this.hurtMe(120); }
+    this.net.send({ t: 'boom', at: v3(at), w: 'car' });
+    setTimeout(() => this.explosion(at, 7, 90, true), 0);
+  }
+  private updateWrecks(dt: number) {
+    for (let i = this.wrecks.length - 1; i >= 0; i--) {
+      const w = this.wrecks[i]; w.t += dt; w.v.smokeT -= dt;
+      if (w.v.smokeT <= 0 && w.t < 25) { w.v.smokeT = 0.18; this.weapons.puff(w.v.pos().clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.5, 1, (Math.random() - 0.5) * 1.5)), 0.6, 3, w.t < 12 ? 0x1a1a1a : 0x555555); }
+      if (w.t > 60 && w.v !== this.car && w.v.pos().distanceTo(this.player.pos) > 60) { this.removeVehicle(w.v); this.wrecks.splice(i, 1); }
+    }
+    for (const v of this.vehicles.values()) if (!v.dead && !v.remote && v.health < 35) { v.smokeT -= dt; if (v.smokeT <= 0) { v.smokeT = 0.3; const f = new THREE.Vector3(v.T.L * 0.38, 0.9, 0).applyQuaternion(v.group.quaternion).add(v.pos()); this.weapons.puff(f, 0.3, 2, 0x8a8a8a); } }
+  }
+  hurtMe(n: number) { if (n <= 0 || this.player.dead) return; this.player.hurt(n); }
+
+  // ------------------------------------------------------------------ vehicles
+  private newVid() { return (this.net?.you || 'local') + '-' + ++this.vid; }
+  private addVehicle(v: Vehicle) {
+    this.vehicles.set(v.id, v); this.gfx.scene.add(v.group); this.colliderToVehicle.set(v.collider.handle, v.id);
+    // keep the number of simulated cars bounded
+    const locals = [...this.vehicles.values()].filter((x) => !x.remote && x !== this.car && x !== v && x.id !== this.delivered);
+    if (locals.length > 10) { const far = locals.sort((a, b) => b.pos().distanceTo(this.player.pos) - a.pos().distanceTo(this.player.pos))[0]; this.removeVehicle(far); }
+  }
+  private removeVehicle(v: Vehicle) {
+    this.colliderToVehicle.delete(v.collider.handle); this.vehicles.delete(v.id); v.dispose(this.gfx.scene);
+    if (this.delivered === v.id) this.delivered = null;
+    this.wrecks = this.wrecks.filter((w) => w.v !== v);
+  }
+  private tryEnter() {
+    const P = this.player; if (P.dead) return;
+    let best: Vehicle | null = null, bd = 4.5;
+    for (const v of this.vehicles.values()) { if (v.remote || v.dead) continue; const d = v.pos().distanceTo(P.pos); if (d < bd) { bd = d; best = v; } }
+    if (!best) {
+      const c = this.streamer.nearestParked(P.pos.x, P.pos.z, 4.5);
+      if (c) { best = this.wakeParked(c); this.hud.toast('You took a parked ' + carLabel(CAR_TYPES[c.type].id) + '.'); }
+    }
+    if (!best) { this.hud.toast('No car close enough. Walk up to a parked car and press F.'); return; }
+    this.enterCar(best);
+  }
+  private enterCar(v: Vehicle) {
+    const P = this.player; this.car = v; P.inVehicle = true; P.setCollide(false);
+    const mods = this.store.carMods(); v.mods = { ...v.mods, engine: mods.engine, turbo: mods.turbo, brakes: mods.brakes, nitro: mods.nitro, armor: mods.armor };
+    const s = v.M.seat; P.avatar.root.position.set(s.x, s.y - 0.55 - 0.2, s.z); P.avatar.root.rotation.set(0, Math.PI / 2, 0); v.chassis.add(P.avatar.root);
+    this.cam.syncFromCar(v.yaw()); this.cam.yaw = v.yaw(); this.cam.pitch = 0.18; this.lastVel.set(0, 0, 0);
+    this.player.avatar.setWeapon(null);
+    this.hud.help('W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
+  }
+  exitCar(eject = false) {
+    const v = this.car; if (!v) return; const P = this.player;
+    v.chassis.remove(P.avatar.root); this.gfx.scene.add(P.avatar.root);
+    const side = Math.sign(v.M.seat.z || 1); const out = new THREE.Vector3(v.M.seat.x, 0, side * (v.T.W / 2 + 0.7)).applyQuaternion(v.group.quaternion).add(v.pos());
+    let y = this.groundY(out.x, out.z); if (Math.abs(y - v.pos().y) > 3) y = v.pos().y;
+    const blocked = this.phys.ray({ x: v.pos().x, y: v.pos().y + 1, z: v.pos().z }, out.clone().sub(v.pos()).setY(0).normalize(), v.T.W / 2 + 0.8, groups(G.WORLD, G.WORLD | G.PROP), v.body);
+    if (blocked) { out.copy(new THREE.Vector3(v.M.seat.x, 0, -side * (v.T.W / 2 + 0.7)).applyQuaternion(v.group.quaternion).add(v.pos())); }
+    P.teleport(out.x, y, out.z); P.inVehicle = false; P.setCollide(true); P.yaw = v.yaw() + Math.PI / 2;
+    this.cam.yaw = v.yaw() + Math.PI / 2; this.cam.pitch = 0.15;
+    v.braking = false; this.car = null; this.audio.engine(false);
+    this.player.avatar.setWeapon(weaponModel(this.weapon));
+    if (!eject) this.net.send({ t: 'exitVeh' });
+  }
+  deliverCar(model: string) {
+    const P = this.player; if (this.car) { this.hud.toast('Get out of this car first (F).'); return; }
+    if (this.delivered) { const old = this.vehicles.get(this.delivered); if (old && old !== this.car) this.removeVehicle(old); }
+    const s = this.nearestStreet(P.pos.x, P.pos.z, 80);
+    let x = P.pos.x + Math.sin(P.yaw) * 5, z = P.pos.z + Math.cos(P.yaw) * 5, rot = P.yaw - Math.PI / 2;
+    if (s) { const w = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2 - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
+    const mods = this.store.carMods();
+    const v = new Vehicle(this.phys, typeIndex(model), x, this.groundY(x, z) + 0.3, z, rot, { id: this.newVid(), mods });
+    this.addVehicle(v); this.delivered = v.id;
+    this.hud.toast(`Your ${ITEM['v_' + model]?.name ?? model} is parked ${Math.round(Math.hypot(x - P.pos.x, z - P.pos.z))} m away (blue on the map).`, 'good');
+  }
+
+  // ------------------------------------------------------------------ travel and respawn
+  teleport(x: number, z: number, yaw = this.player.yaw) {
+    if (this.car) this.exitCar(true);
+    const P = this.player; this.waitGround = !this.streamer.groundReady(x, z) && !this.inRegion(new THREE.Vector3(x, 0, z));
+    P.teleport(x, this.streamer.terrain.height(x, z) + 0.2, z); P.yaw = yaw; this.cam.yaw = yaw;
+    if (this.waitGround) this.hud.help('Loading this part of Brookline…');
+  }
+  async travel(id: string) {
+    const hero = this.heroes.find((h) => h.site.id === id);
+    if (hero) { const f = hero.front; this.teleport(f.x + f.nx * 7, f.z + f.nz * 7, Math.atan2(-f.nx, -f.nz)); return; }
+    if (id === 'coolidge') { const s = this.nearestStreet(5281.3, 1599.2, 200); if (s) this.teleport(s.x, s.z, Math.PI / 2 - s.dir); return; }
+    const info = (this.streamer.world.regions ?? []).find((r: any) => r.id === id);
+    if (info) {
+      let r = this.regions.get(id);
+      if (!r) { this.hud.toast('Loading ' + info.label + ' from the City of Boston 3D model…'); r = await new Region(info).load(WORLD, this.phys); this.regions.set(id, r); this.gfx.scene.add(r.group); }
+      if (this.car) this.exitCar(true);
+      this.player.teleport(r.spawn.x, r.spawn.y + 0.5, r.spawn.z); this.waitGround = false;
+      this.hud.toast(`${info.label}: built from the Boston 3D tile you sent (${info.buildings} structures). Use the menu to travel back.`);
+    }
+  }
+  private respawn() {
+    const P = this.player; this.deadT = 0; this.hud.dead(false);
+    P.dead = false; P.health = 100; P.armor = 0;
+    let at: { x: number; z: number; yaw: number } = { x: this.home.x, z: this.home.z, yaw: this.homeYaw };
+    for (const id of this.store.profile.owned) { const sh = ITEM[id]?.data?.safehouse as string | undefined; if (sh && SAFEHOUSES[sh]) { const s = this.nearestStreet(SAFEHOUSES[sh].x, SAFEHOUSES[sh].z, 200); if (s) at = { x: s.x, z: s.z, yaw: Math.PI / 2 - s.dir }; } }
+    this.teleport(at.x, at.z, at.yaw);
+    this.net.send({ t: 'respawn' });
+  }
+
+  // ------------------------------------------------------------------ economy
+  earn(reason: 'delivery' | 'stunt' | 'pickup', amount: number) {
+    if (this.store.online) this.net.send({ t: 'earn', reason, amount }); else this.store.earnLocal(amount, Math.round(amount / 3));
+    this.audio.cash();
+  }
+  private updatePickups(dt: number, focus: THREE.Vector3) {
+    this.pickupT -= dt;
+    if (this.pickupT <= 0 && this.pickups.length < 10 && !this.inRegion(focus)) {
+      this.pickupT = 3;
+      const a = Math.random() * Math.PI * 2, r = 60 + Math.random() * 240; const s = this.nearestStreet(focus.x + Math.cos(a) * r, focus.z + Math.sin(a) * r, 60);
+      if (s && this.streamer.groundReady(s.x, s.z)) {
+        const amount = 25 * (1 + Math.floor(Math.random() * 6)); const y = this.groundY(s.x, s.z) + 0.7;
+        const m = new THREE.Group();
+        const bills = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.22), new THREE.MeshStandardMaterial({ color: 0x4f9a52, emissive: 0x1d5a22, emissiveIntensity: 0.6, roughness: 0.6 }));
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.15, 0.23), new THREE.MeshStandardMaterial({ color: 0xe8e0c0 }));
+        m.add(bills, band); const glow = new THREE.PointLight(0x5cff7a, 6, 6, 2); glow.position.y = 0.4; m.add(glow);
+        m.position.set(s.x, y, s.z); this.gfx.scene.add(m); this.pickups.push({ mesh: m, x: s.x, y, z: s.z, amount });
+      }
+    }
+    const P = this.car ? this.car.pos() : this.player.feet();
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i]; p.mesh.rotation.y += dt * 2; p.mesh.position.y = p.y + Math.sin(this.time * 3 + i) * 0.12;
+      const d = Math.hypot(P.x - p.x, P.z - p.z);
+      if (d < (this.car ? 3 : 1.4) && Math.abs(P.y + 0.7 - p.y) < 3) { this.earn('pickup', p.amount); this.hud.toast(`+$${p.amount}`, 'good'); this.dropPickup(i); }
+      else if (d > 450) this.dropPickup(i);
+    }
+  }
+  private dropPickup(i: number) { const p = this.pickups[i]; this.gfx.scene.remove(p.mesh); p.mesh.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); this.pickups.splice(i, 1); }
+  private updateEconomy(dt: number) {
+    // safehouse income offline (the server pays it online): income is per game hour = one real minute
+    this.incomeT -= dt; if (this.incomeT > 0) return; this.incomeT = 60;
+    if (this.store.online) return;
+    let inc = 0; for (const id of this.store.profile.owned) inc += (ITEM[id]?.data?.income as number) ?? 0;
+    if (inc) { this.store.earnLocal(inc, 0); this.hud.toast(`Safehouse income +$${inc}`, 'good'); }
+  }
+  private updateWeather(dt: number) {
+    this.wxT -= dt; if (this.wxT > 0) return; this.wxT = 180 + Math.random() * 240;
+    const r = Math.random(); const w: Weather = r < 0.45 ? 'clear' : r < 0.7 ? 'cloudy' : r < 0.85 ? 'rain' : r < 0.92 ? 'fog' : r < 0.97 ? 'snow' : 'storm';
+    this.gfx.setWeather(w);
+  }
+
+  // ------------------------------------------------------------------ multiplayer
+  private netTick(dt: number) {
+    if (!this.net.online) return; const P = this.player;
+    if (this.car) {
+      const c = this.car; const t = c.body.translation(), q = c.body.rotation(), lv = c.body.linvel();
+      this.net.tick(dt, { p: [t.x, t.y, t.z], r: c.yaw() + Math.PI / 2, v: [lv.x, lv.y, lv.z], m: 1, veh: c.id, vq: [q.x, q.y, q.z, q.w], vm: c.T.id, vc: new THREE.Color(c.color).getHex(), hp: P.health, ar: P.armor });
+    } else {
+      const f = P.feet();
+      this.net.tick(dt, { p: [f.x, f.y, f.z], r: P.yaw, v: [P.vel.x, P.vel.y, P.vel.z], m: 0, w: this.weapon, a: (this.aiming ? 1 : 0) | (this.fireT > 0 ? 2 : 0) | (P.crouch ? 4 : 0), hp: P.health, ar: P.armor });
+    }
+  }
+  private onNet(m: S2C) {
+    const P = this.player;
+    switch (m.t) {
+      case 'welcome': this.hud.toast(m.private ? `Joined private session ${m.room}.` : 'Joined the public session.'); break;
+      case 'hit': P.health = m.hp; P.armor = m.ar; if (P.health <= 0) P.dead = true; break;
+      case 'died': { const who = m.who === this.net.you ? 'You' : this.remotes.get(m.who)?.name ?? 'Someone'; const by = m.by === this.net.you ? 'you' : this.remotes.get(m.by ?? '')?.name; this.hud.toast(by ? `${who} wasted by ${by}` : `${who} died`); break; }
+      case 'shot': {
+        if (m.by === this.net.you) break; const d = WEAPONS[m.w]; if (!d) break;
+        const o = new THREE.Vector3(...m.o), dir = new THREE.Vector3(...m.d);
+        if (d.projectile === 'rocket') this.weapons.launchRocket(o, dir, m.by, false);
+        else { const hits = this.weapons.fire(d, o, dir, this.remotes.get(m.by)?.body ?? null, 1); this.weapons.shotFx(d, o, hits); }
+        this.audio.shot(d.sound, o.distanceTo(this.gfx.camera.position)); break;
+      }
+      case 'boom': if (m.by !== this.net.you) { const at = new THREE.Vector3(...m.at); this.weapons.explode(at, 1.3); this.audio.boom(at.distanceTo(this.gfx.camera.position)); } break;
+      case 'chat': this.hud.chat(m.from, m.text); break;
+      case 'event': this.hud.toast(m.text); break;
+      case 'error': this.hud.toast(m.text, 'bad'); break;
+      case 'correct': if (this.car) this.exitCar(true); P.teleport(m.p[0], m.p[1], m.p[2]); break;
+    }
+  }
+  private syncRemotes(dt: number) {
+    const s = this.net.online ? this.net.sample() : null;
+    const seen = new Set<string>(); const seenV = new Set<string>();
+    if (s) {
+      for (const [id, b] of s.b.players) {
+        if (id === this.net.you) continue; seen.add(id); const a = s.a.players.get(id) ?? b;
+        const r = this.remote(b);
+        const p = new THREE.Vector3(...a.p).lerp(new THREE.Vector3(...b.p), s.k);
+        r.speed = r.last.distanceTo(p) / Math.max(dt, 1e-3); r.last.copy(p);
+        r.inCar = b.m === 1; r.avatar.root.visible = !r.inCar;
+        r.avatar.root.position.copy(p); r.avatar.root.rotation.y = lerpAngle(a.r, b.r, s.k);
+        r.body.setNextKinematicTranslation({ x: p.x, y: p.y + 0.9, z: p.z }); r.collider.setEnabled(!r.inCar);
+        if (b.w !== r.weapon) { r.weapon = b.w ?? 'fists'; r.avatar.setWeapon(weaponModel(r.weapon)); }
+        r.avatar.animate(dt, Math.min(r.speed, 8), { grounded: true, aiming: !!((b.a ?? 0) & 1), pitch: 0, crouch: !!((b.a ?? 0) & 4) });
+      }
+      for (const [id, b] of s.b.vehicles) {
+        if (b.drv === this.net.you || b.owner === this.net.you) continue; const mine = this.vehicles.get(id); if (mine && !mine.remote) continue;
+        seenV.add(id); const a = s.a.vehicles.get(id) ?? b; const v = mine ?? this.remoteVehicle(b);
+        const q = new THREE.Quaternion(...a.q).slerp(new THREE.Quaternion(...b.q), Math.min(1, s.k));
+        v.netTarget = { p: new THREE.Vector3(...a.p).lerp(new THREE.Vector3(...b.p), s.k), q, v: new THREE.Vector3(...(b.v ?? [0, 0, 0])), t: performance.now() };
+        v.health = b.hp; if (b.hp <= 0 && !v.dead) { v.dead = true; this.wrecks.push({ v, t: 0 }); }
+      }
+    }
+    for (const [id, r] of this.remotes) if (!seen.has(id)) { this.gfx.scene.remove(r.avatar.root); this.colliderToRemote.delete(r.collider.handle); this.phys.world.removeRigidBody(r.body); this.remotes.delete(id); }
+    for (const v of [...this.vehicles.values()]) if (v.remote && !seenV.has(v.id)) this.removeVehicle(v);
+  }
+  private remote(n: NetPlayer) {
+    let r = this.remotes.get(n.id);
+    if (!r) {
+      const avatar = new Avatar(n.look ?? {}); avatar.setName(n.n); this.gfx.scene.add(avatar.root);
+      const body = this.phys.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(n.p[0], n.p[1] + 0.9, n.p[2]));
+      const collider = this.phys.world.createCollider(RAPIER.ColliderDesc.capsule(0.58, 0.32).setCollisionGroups(groups(G.PED, G.WORLD | G.VEH)), body);
+      r = { id: n.id, name: n.n, avatar, body, collider, weapon: '', lookKey: '', last: new THREE.Vector3(...n.p), speed: 0, inCar: false };
+      this.remotes.set(n.id, r); this.colliderToRemote.set(collider.handle, n.id);
+      this.hud.toast(`${n.n} is here.`);
+    }
+    const lk = JSON.stringify(n.look ?? {}); if (lk !== r.lookKey) { r.lookKey = lk; r.avatar.dress((n.look ?? {}) as PlayerLook); }
+    return r;
+  }
+  private remoteVehicle(n: NetVehicle) {
+    const v = new Vehicle(this.phys, typeIndex(n.model), n.p[0], n.p[1] - 0.9, n.p[2], 0, { id: n.id, color: '#' + (n.paint >>> 0).toString(16).padStart(6, '0'), remote: true });
+    v.group.position.set(...n.p); v.group.quaternion.set(...n.q);
+    this.addVehicle(v); return v;
+  }
+}
+
+const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', sports: 'Sports coupe', muscle: 'Muscle car' };
+function carLabel(id: string) { return LABELS[id] ?? id; }
+function v3(v: THREE.Vector3): [number, number, number] { return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; }
+function lerpAngle(a: number, b: number, k: number) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return a + d * k; }

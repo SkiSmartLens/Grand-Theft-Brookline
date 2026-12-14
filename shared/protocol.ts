@@ -32,16 +32,17 @@ export interface NetVehicle {
 
 export type C2S =
   | { t: 'hello'; v: number; token?: string; name: string; room?: string; private?: boolean }
-  | { t: 'state'; seq: number; p: [number, number, number]; r: number; v: [number, number, number]; m: 0 | 1; veh?: string; vq?: [number, number, number, number]; w?: string; a?: number }
+  | { t: 'state'; seq: number; p: [number, number, number]; r: number; v: [number, number, number]; m: 0 | 1; veh?: string; vq?: [number, number, number, number]; w?: string; a?: number; vm?: string; vc?: number; hp?: number; ar?: number }
   | { t: 'buy'; item: string; req: number }
   | { t: 'equip'; slot: string; item: string | null }
-  | { t: 'shot'; w: string; o: [number, number, number]; d: [number, number, number]; hit?: string; hitVeh?: string; at?: [number, number, number] }
+  | { t: 'shot'; w: string; o: [number, number, number]; d: [number, number, number]; hit?: string; n?: number; hitVeh?: string; at?: [number, number, number] }
   | { t: 'boom'; at: [number, number, number]; w: string }
   | { t: 'spawnVeh'; model: string }
   | { t: 'enterVeh'; id: string }
   | { t: 'exitVeh' }
   | { t: 'chat'; text: string }
   | { t: 'earn'; reason: 'delivery' | 'stunt' | 'pickup'; amount: number }
+  | { t: 'use'; item: string; n: number }
   | { t: 'respawn' }
   | { t: 'ping'; ts: number };
 
