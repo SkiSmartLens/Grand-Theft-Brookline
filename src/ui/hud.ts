@@ -7,7 +7,7 @@ export interface Blip { x: number; z: number; color: string; label?: string; siz
 export class Hud {
   el: HTMLElement; mini: HTMLCanvasElement; big: HTMLCanvasElement; mapImg: HTMLImageElement | null = null;
   private toasts: HTMLElement; private chatLog: HTMLElement; private chatIn: HTMLInputElement; chatting = false;
-  menuOpen = false; bigMap = false; onChat?: (t: string) => void; onSettings?: (s: Settings) => void; onTeleport?: (x: number, z: number) => void; onMenuAction?: (a: string) => void;
+  menuOpen = false; bigMap = false; onChat?: (t: string) => void; onSettings?: (s: Settings) => void; onTeleport?: (x: number, z: number) => void; onMenuAction?: (a: string) => void; onFullscreen?: () => void; labels: { x: number; z: number; a: number; n: string; L: number }[] = []; swallowT = false;
   constructor(public W: number, public H: number, overviewUrl: string) {
     this.el = document.createElement('div'); this.el.id = 'hud';
     this.el.innerHTML = `
@@ -20,7 +20,7 @@ export class Hud {
       <div id="hud-toasts"></div><div id="hud-help"></div>
       <div id="hud-chat"><div id="hud-chatlog"></div><input id="hud-chatin" maxlength="160" placeholder="Say something (Enter to send, Esc to cancel)"></div>
       <div id="hud-net"></div><div id="hud-fps"></div>
-      <canvas id="hud-big" width="900" height="900" class="hidden"></canvas>
+      <canvas id="hud-big" class="hidden"></canvas><div id="hud-keys"></div><button id="hud-fs" title="Full screen (O)">⛶</button>
       <div id="hud-dead" class="hidden"><h1>WASTED</h1><p>Respawning…</p></div>
       <div id="hud-menu" class="hidden"></div>`;
     document.body.appendChild(this.el);
@@ -28,7 +28,7 @@ export class Hud {
     this.toasts = this.el.querySelector('#hud-toasts')!; this.chatLog = this.el.querySelector('#hud-chatlog')!; this.chatIn = this.el.querySelector('#hud-chatin')!;
     const img = new Image(); img.src = overviewUrl; img.onload = () => (this.mapImg = img);
     this.chatIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Enter') { const t = this.chatIn.value.trim(); if (t) this.onChat?.(t); this.closeChat(); } if (e.code === 'Escape') this.closeChat(); });
-    this.big.addEventListener('click', (e) => { const r = this.big.getBoundingClientRect(); const x = ((e.clientX - r.left) / r.width) * this.W, z = ((e.clientY - r.top) / r.height) * this.H; if (e.shiftKey) this.onTeleport?.(x, z); });
+    this.initMap();
   }
   openChat() { this.chatting = true; this.el.querySelector('#hud-chat')!.classList.add('open'); this.chatIn.value = ''; document.exitPointerLock?.(); setTimeout(() => this.chatIn.focus(), 0); }
   closeChat() { this.chatting = false; this.el.querySelector('#hud-chat')!.classList.remove('open'); this.chatIn.blur(); }
@@ -61,16 +61,79 @@ export class Hud {
     c.save(); c.translate(S / 2, S / 2); c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(0, 3); c.lineTo(-6, 7); c.closePath(); c.fill(); c.stroke(); c.restore();
     c.save(); c.translate(S / 2, S / 2); c.rotate(-heading); c.fillStyle = '#fff'; c.font = 'bold 13px system-ui'; c.textAlign = 'center'; c.fillText('N', 0, -S / 2 + 16); c.restore();
     c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 3; c.beginPath(); c.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2); c.stroke();
+    this.mv.px = px; this.mv.pz = pz;
     if (this.bigMap) this.drawBig(px, pz, heading, blips);
   }
-  toggleBig(v = !this.bigMap) { this.bigMap = v; this.big.classList.toggle('hidden', !v); if (v) document.exitPointerLock?.(); }
+  // ---- full map: scroll to zoom, drag to move, click or press T to teleport to the spot under the cursor
+  private mv = { cx: 0, cz: 0, s: 0.5, drag: null as null | { x: number; y: number; cx: number; cz: number }, moved: 0, mx: -1, my: -1, px: 0, pz: 0 };
+  private initMap() {
+    const c = this.big; const M = this.mv;
+    const world = (cx: number, cy: number) => { const r = c.getBoundingClientRect(); return { x: M.cx + (cx - r.left - r.width / 2) / M.s, z: M.cz + (cy - r.top - r.height / 2) / M.s }; };
+    c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomMap(e.deltaY < 0 ? 1.25 : 0.8, e.clientX, e.clientY); }, { passive: false });
+    c.addEventListener('mousedown', (e) => { if (e.button === 0) { M.drag = { x: e.clientX, y: e.clientY, cx: M.cx, cz: M.cz }; M.moved = 0; } });
+    addEventListener('mousemove', (e) => {
+      M.mx = e.clientX; M.my = e.clientY;
+      if (M.drag) { const dx = e.clientX - M.drag.x, dy = e.clientY - M.drag.y; M.moved = Math.max(M.moved, Math.hypot(dx, dy)); M.cx = M.drag.cx - dx / M.s; M.cz = M.drag.cz - dy / M.s; }
+    });
+    addEventListener('mouseup', (e) => {
+      if (!M.drag) return; const was = M.moved; M.drag = null;
+      if (this.bigMap && was < 5 && e.button === 0) { const w = world(e.clientX, e.clientY); this.onTeleport?.(w.x, w.z); }
+    });
+    addEventListener('keydown', (e) => {
+      if (!this.bigMap || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (e.code === 'KeyT' && M.mx >= 0) { this.swallowT = true; const w = world(M.mx, M.my); this.onTeleport?.(w.x, w.z); }
+      else if (e.code === 'Equal' || e.code === 'NumpadAdd') this.zoomMap(1.5);
+      else if (e.code === 'Minus' || e.code === 'NumpadSubtract') this.zoomMap(1 / 1.5);
+      else if (e.code === 'Space') { M.cx = M.px; M.cz = M.pz; e.preventDefault(); }
+    });
+    const fs = this.el.querySelector('#hud-fs') as HTMLElement; fs.addEventListener('click', () => this.onFullscreen?.());
+  }
+  private zoomMap(f: number, sx?: number, sy?: number) {
+    const M = this.mv; const r = this.big.getBoundingClientRect(); sx ??= r.left + r.width / 2; sy ??= r.top + r.height / 2;
+    const wx = M.cx + (sx - r.left - r.width / 2) / M.s, wz = M.cz + (sy - r.top - r.height / 2) / M.s;
+    M.s = Math.min(8, Math.max(0.06, M.s * f));
+    M.cx = wx - (sx - r.left - r.width / 2) / M.s; M.cz = wz - (sy - r.top - r.height / 2) / M.s;
+  }
+  toggleBig(v = !this.bigMap) {
+    this.bigMap = v; this.big.classList.toggle('hidden', !v);
+    if (v) { document.exitPointerLock?.(); const M = this.mv; M.cx = M.px; M.cz = M.pz; M.s = Math.min(innerWidth, innerHeight) / 1400; }
+  }
   private drawBig(px: number, pz: number, heading: number, blips: Blip[]) {
-    const c = this.big.getContext('2d')!; const k = this.big.width / Math.max(this.W, this.H);
-    c.fillStyle = '#223'; c.fillRect(0, 0, this.big.width, this.big.height);
-    c.save(); c.scale(k, k); if (this.mapImg) c.drawImage(this.mapImg, 0, 0, this.W, this.H);
-    for (const b of blips) { c.fillStyle = b.color; c.beginPath(); c.arc(b.x, b.z, (b.size ?? 5) * 2.5, 0, Math.PI * 2); c.fill(); if (b.label) { c.font = '60px system-ui'; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 8; c.strokeText(b.label, b.x + 30, b.z + 18); c.fillText(b.label, b.x + 30, b.z + 18); } }
-    c.translate(px, pz); c.rotate(heading); c.fillStyle = '#ff3'; c.beginPath(); c.moveTo(0, -60); c.lineTo(40, 45); c.lineTo(-40, 45); c.closePath(); c.fill(); c.restore();
-    c.fillStyle = '#fff'; c.font = '16px system-ui'; c.fillText('M to close · Shift-click to travel there', 14, this.big.height - 14);
+    const c = this.big.getContext('2d')!; const M = this.mv; const dpr = Math.min(2, devicePixelRatio || 1);
+    const VW = innerWidth, VH = innerHeight;
+    if (this.big.width !== Math.round(VW * dpr) || this.big.height !== Math.round(VH * dpr)) { this.big.width = Math.round(VW * dpr); this.big.height = Math.round(VH * dpr); }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = '#1b2230'; c.fillRect(0, 0, VW, VH);
+    const X = (x: number) => VW / 2 + (x - M.cx) * M.s, Y = (z: number) => VH / 2 + (z - M.cz) * M.s;
+    c.imageSmoothingEnabled = true;
+    if (this.mapImg) c.drawImage(this.mapImg, X(0), Y(0), this.W * M.s, this.H * M.s);
+    // street names: more appear as you zoom in
+    if (M.s > 0.35) {
+      const used: number[][] = []; c.font = `600 ${Math.min(15, Math.max(10, M.s * 9))}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.75)'; c.fillStyle = '#fff';
+      for (const l of this.labels) {
+        if (l.L * M.s < 60) continue; const x = X(l.x), y = Y(l.z); if (x < -50 || y < -20 || x > VW + 50 || y > VH + 20) continue;
+        if (used.some((u) => Math.abs(u[0] - x) < 120 && Math.abs(u[1] - y) < 18)) continue; used.push([x, y]);
+        let a = l.a; if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI;
+        c.save(); c.translate(x, y); c.rotate(a); c.strokeText(l.n, 0, 0); c.fillText(l.n, 0, 0); c.restore();
+      }
+    }
+    for (const b of blips) {
+      const x = X(b.x), y = Y(b.z); c.fillStyle = b.color; c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, (b.size ?? 5) + 1, 0, Math.PI * 2); c.fill(); c.stroke();
+      if (b.label && M.s > 0.25) { c.font = '600 13px system-ui'; c.textAlign = 'left'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.8)'; c.fillStyle = '#fff'; c.strokeText(b.label, x + 10, y); c.fillText(b.label, x + 10, y); }
+    }
+    c.save(); c.translate(X(px), Y(pz)); c.rotate(heading); c.fillStyle = '#ffd84a'; c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.moveTo(0, -12); c.lineTo(8, 9); c.lineTo(0, 4); c.lineTo(-8, 9); c.closePath(); c.fill(); c.stroke(); c.restore();
+    // cursor: where a click or T will take you
+    if (M.mx >= 0 && !M.drag) {
+      c.strokeStyle = '#7fd0ff'; c.lineWidth = 2; c.beginPath(); c.arc(M.mx, M.my, 9, 0, Math.PI * 2); c.moveTo(M.mx - 15, M.my); c.lineTo(M.mx - 5, M.my); c.moveTo(M.mx + 5, M.my); c.lineTo(M.mx + 15, M.my); c.moveTo(M.mx, M.my - 15); c.lineTo(M.mx, M.my - 5); c.moveTo(M.mx, M.my + 5); c.lineTo(M.mx, M.my + 15); c.stroke();
+    }
+    c.fillStyle = 'rgba(10,12,16,.82)'; c.fillRect(0, 0, VW, 42);
+    c.font = '800 17px system-ui'; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#ffd36e'; c.fillText('BROOKLINE', 16, 21);
+    c.font = '13px system-ui'; c.fillStyle = '#dde'; c.fillText('Scroll or + / − to zoom · drag to move · click or press T to teleport to the cursor · Space to centre on you · M to close', 130, 21);
+  }
+  /** The keys bar along the bottom of the screen, like Ivaan's version. */
+  keys(list: [string, string][]) {
+    const html = list.map(([k, t]) => `<span><kbd>${k}</kbd>${t}</span>`).join('');
+    const el = this.el.querySelector('#hud-keys') as HTMLElement; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
   }
 
   menu(open: boolean, s?: Settings, extra?: { room: string; players: number; online: boolean }) {
@@ -81,6 +144,7 @@ export class Hud {
       <div class="menu-cols"><section><h3>Graphics</h3>
       ${opt('quality', 'Preset', `<select data-k="quality">${(['low', 'medium', 'high', 'ultra'] as Quality[]).map((q) => `<option ${s.quality === q ? 'selected' : ''}>${q}</option>`).join('')}</select>`)}
       ${opt('shadows', 'Shadows', `<input type="checkbox" data-k="shadows" ${s.shadows ? 'checked' : ''}>`)}
+      ${opt('autoResolution', 'Keep it smooth (auto resolution)', `<input type="checkbox" data-k="autoResolution" ${s.autoResolution ? 'checked' : ''}>`)}
       ${opt('ambientOcclusion', 'Ambient occlusion', `<input type="checkbox" data-k="ambientOcclusion" ${s.ambientOcclusion ? 'checked' : ''}>`)}
       ${opt('antialias', 'Anti-aliasing', `<input type="checkbox" data-k="antialias" ${s.antialias ? 'checked' : ''}>`)}
       ${opt('resolutionScale', 'Resolution', `<input type="range" min="0.5" max="1.5" step="0.05" data-k="resolutionScale" value="${s.resolutionScale}">`)}
@@ -95,10 +159,10 @@ export class Hud {
       ${opt('name', 'Your name', `<input type="text" maxlength="16" data-k="name" value="${s.name.replace(/"/g, '')}">`)}
       <h3>Multiplayer</h3><p class="menu-net">${extra?.online ? `Online in session <b>${extra.room}</b> with ${extra.players} player${extra.players === 1 ? '' : 's'}.` : 'Playing offline. Start the server (npm run server) to play together.'}</p>
       <div class="menu-btns"><button data-a="public">Join public session</button><button data-a="private">New private session</button><button data-a="join">Join by code…</button></div>
-      <h3>Travel</h3><div class="menu-btns"><button data-a="tp:conant28">28 Conant Road</button><button data-a="tp:intervale20">20 Intervale Road</button><button data-a="tp:bellingham6">6 Bellingham Drive</button><button data-a="tp:coolidge">Coolidge Corner</button><button data-a="tp:o_7">Georges Island</button></div>
+      <h3>Travel</h3><div class="menu-btns"><button data-a="tp:coolidge">Coolidge Corner</button><button data-a="tp:o_7">Georges Island</button></div>
       </section></div>
-      <div class="menu-foot"><button data-a="resume" class="primary">Resume</button><a href="./">Back to the start screen</a><a href="./classic/">Play Ivaan's version</a></div>
-      <details><summary>Controls</summary><p>WASD move · Shift sprint · Space jump · C crouch · mouse look · left click shoot · right click aim · R reload · 1–7 or wheel weapons · F enter/leave or take a parked car · V deliver your car · H lights / siren · Tab camera view · Shift nitro (driving) · Space handbrake · I shop · M map · T chat · Esc menu</p></details></div>`;
+      <div class="menu-foot"><button data-a="resume" class="primary">Resume</button><button data-a="fullscreen">Full screen (O)</button><a href="./">Back to the start screen</a><a href="./classic/">Play Ivaan's version</a></div>
+      <details><summary>Controls</summary><p>WASD move · Shift sprint · Space jump · C crouch · mouse look · left click shoot · right click aim · R reload · 1–7 or wheel weapons · F enter/leave or take a parked car · V deliver your car · H lights / siren · Tab camera view · Shift nitro (driving) · Space handbrake · I shop · M map · T teleport (map: click or T on a spot) · Enter chat · O full screen · Esc menu</p></details></div>`;
     m.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('change', () => {
       const i = el as HTMLInputElement; const k = i.dataset.k as keyof Settings; const v = i.type === 'checkbox' ? i.checked : i.type === 'range' ? +i.value : i.value;
       let ns: Settings = { ...s, [k]: v } as Settings; if (k === 'quality') ns = { ...ns, ...PRESETS[v as Quality] };

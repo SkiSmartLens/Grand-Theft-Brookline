@@ -12,7 +12,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash } from '../core/math';
 
 export interface TileInfo { f: string; tx: number; tz: number; cx: number; cz: number; n: number; kb: number }
-export interface World { tiles: TileInfo[]; bounds: number[]; kinds: any; heroSites: any[]; pois: any; regions: any[]; tileSize: number; detailZones: any[]; credits: string[]; report: any }
+export interface World { tiles: TileInfo[]; bounds: number[]; kinds: any; homeSites: any[]; pois: any; regions: any[]; tileSize: number; detailZones: any[]; credits: string[]; report: any }
 export interface ParkedCar { id: string; x: number; y: number; z: number; rot: number; v: number; type: number; color: string; taken: boolean; collider?: RAPIER.Collider }
 
 type State = 'loading' | 'ready';
@@ -32,7 +32,7 @@ class Pool {
   }
   private make(cap: number) {
     if (this.mesh) { this.parent.remove(this.mesh); this.mesh.dispose(); }
-    const m = new THREE.InstancedMesh(this.geo, this.mat, cap); m.count = 0; m.castShadow = this.shadow; m.receiveShadow = true; m.frustumCulled = false;
+    const m = new THREE.InstancedMesh(this.geo, this.mat, cap); m.count = 0; m.castShadow = this.shadow; m.receiveShadow = true; m.frustumCulled = true;
     if (this.colored) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
     this.cap = cap; this.parent.add(m); this.mesh = m; return m;
   }
@@ -41,7 +41,7 @@ class Pool {
     const i = this.mesh.count++; _q.setFromAxisAngle(_up, rot); _p.set(x, y, z); _s.set(s, s, s); _m.compose(_p, _q, _s); this.mesh.setMatrixAt(i, _m);
     if (color && this.mesh.instanceColor) this.mesh.setColorAt(i, color);
   }
-  end() { this.mesh.instanceMatrix.needsUpdate = true; if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true; this.mesh.computeBoundingSphere(); }
+  end() { const m = this.mesh; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); m.visible = m.count > 0; }
 }
 
 export class Streamer {
@@ -63,8 +63,12 @@ export class Streamer {
   private carPools: { paint: Pool; glass: Pool; trim: Pool }[] = [];
   private propPools: Pool[] = [];
   private lastPoolFocus = new THREE.Vector3(1e9, 0, 1e9);
+  private farCars!: Pool;
+  /** draw distances (m): full trees, trees that cast shadows, full parked cars, simple parked cars */
+  lod = { tree: 300, treeShadow: 110, car: 180, farCar: 600 };
   private dirty = true;
-  heroes: number[][] = [];
+  markDirty() { this.dirty = true; }
+  homes: number[][] = [];
   /** [x, z, radius]: area that gets modelled window frames, sills and storefronts */
   detail: number[] | null = null;
   radius = 2;
@@ -84,7 +88,7 @@ export class Streamer {
     onProgress?.('Loading world index');
     this.world = await (await fetch(this.base + 'world.json')).json();
     for (const t of this.world.tiles) this.byKey.set(KEY(t.tx, t.tz), t);
-    this.heroes = this.world.heroSites.map((h: any) => (h.building ? [h.building.x, h.building.z] : [h.x, h.z]));
+    this.homes = (this.world.homeSites ?? []).map((h: any) => (h.building ? [h.building.x, h.building.z] : [h.x, h.z]));
     onProgress?.('Loading terrain');
     const tbuf = await (await fetch(this.base + 'terrain.bin')).arrayBuffer();
     this.terrain = Terrain.fromBuffer(tbuf.slice(0));
@@ -169,7 +173,8 @@ export class Streamer {
   // ------------------------------------------------------------------ instanced pools
   private buildPools() {
     const trees = treeModels(); const leafMat = foliageMaterial(); const cardMat = foliageMaterial({ map: leafTexture() }); const barkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-    trees.forEach((t, i) => { this.pools['trunk' + i] = new Pool(this.root, t.trunk, barkMat, 2000); this.pools['leaf' + i] = new Pool(this.root, t.leaves, t.cards ? cardMat : leafMat, 2000); });
+    // near trees in two sets: the ones close enough to cast sun shadows, and the rest
+    trees.forEach((t, i) => { for (const sh of ['', 'n']) { this.pools['trunk' + sh + i] = new Pool(this.root, t.trunk, barkMat, 1000, sh === ''); this.pools['leaf' + sh + i] = new Pool(this.root, t.leaves, t.cards ? cardMat : leafMat, 1000, sh === ''); } });
     this.pools.farTree = new Pool(this.root, farTree(), cardMat, 8000, false);
     const lamp = lampModel(); const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.6 });
     this.lampHead = new THREE.MeshStandardMaterial({ color: 0xfff6e0, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: 0.2, transparent: true, opacity: 0.92 });
@@ -186,8 +191,10 @@ export class Streamer {
       const wheels = mergeGeometries([[M.wf, 1], [M.wf, -1], [M.wb, 1], [M.wb, -1]].map(([x, s]) => { const g = w.clone(); if (s < 0) g.rotateY(Math.PI); g.translate(x, M.wr, s * M.wz); return g; }))!;
       const trimAll = mergeGeometries([M.trim, M.interior, wheels].map((g) => { const n = g.clone(); for (const k of Object.keys(n.attributes)) if (!['position', 'normal', 'color'].includes(k)) n.deleteAttribute(k); return n; }))!;
       const paint = M.paint.clone(); const pc = paint.attributes.color as THREE.BufferAttribute; for (let i = 0; i < pc.count; i++) pc.setXYZ(i, 1, 1, 1);
-      this.carPools.push({ paint: new Pool(this.root, paint, paintMaterial(M.seams, M.belt, M.hl), 600, true, true), glass: new Pool(this.root, M.glass, glassMat, 600, false), trim: new Pool(this.root, trimAll, trimMat, 600) });
+      this.carPools.push({ paint: new Pool(this.root, paint, paintMaterial(M.seams, M.belt, M.hl), 100, true, true), glass: new Pool(this.root, M.glass, glassMat, 100, false), trim: new Pool(this.root, trimAll, trimMat, 100) });
     }
+    // distant parked cars: a simple two-box body, no shadow
+    this.farCars = new Pool(this.root, lowCarGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3 }), 600, false, true);
   }
 
   carTypeOf(v: number) { const t = v % 9; const T = CAR_TYPES[t]; return { type: t, color: T.cols[(v >> 3) % T.cols.length] }; }
@@ -195,20 +202,20 @@ export class Streamer {
   private rebuildPools(focus: THREE.Vector3) {
     this.dirty = false; this.lastPoolFocus.copy(focus);
     const ready = [...this.tiles.values()].filter((t) => t.state === 'ready' && t.data);
-    const NEAR = 380 * 380;
+    const NEAR = this.lod.tree ** 2, SH = this.lod.treeShadow ** 2, CAR = this.lod.car ** 2, FARCAR = this.lod.farCar ** 2;
     const count = (k: string) => ready.reduce((a, t) => a + t.data[k].length / 6, 0);
-    const nt = count('iTree'); for (let i = 0; i < 4; i++) { this.pools['trunk' + i].begin(nt); this.pools['leaf' + i].begin(nt); } this.pools.farTree.begin(nt);
+    const nt = count('iTree'); for (let i = 0; i < 4; i++) for (const sh of ['', 'n']) { this.pools['trunk' + sh + i].begin(nt); this.pools['leaf' + sh + i].begin(nt); } this.pools.farTree.begin(nt);
     const nl = count('iLamp'); this.pools.lamp.begin(nl); this.pools.lampHead.begin(nl);
     const ns = count('iSig'); for (const k of ['sig', 'sig_red', 'sig_amber', 'sig_green']) this.pools[k].begin(ns);
     for (const p of this.propPools) p.begin(count('iProp'));
-    for (const c of this.carPools) { const n = count('iCar'); c.paint.begin(n); c.glass.begin(n); c.trim.begin(n); }
+    { const n = count('iCar'); for (const c of this.carPools) { c.paint.begin(n); c.glass.begin(n); c.trim.begin(n); } this.farCars.begin(n); }
     for (const t of ready) {
       const D = t.data;
       const tr = D.iTree as Float32Array;
       for (let i = 0; i < tr.length; i += 6) {
         const x = tr[i], y = tr[i + 1], z = tr[i + 2], r = tr[i + 3], s = Math.max(0.5, tr[i + 4]), k = tr[i + 5];
         const d2 = (x - focus.x) ** 2 + (z - focus.z) ** 2;
-        if (d2 < NEAR) { const v = k >= 1 ? 3 : Math.floor(hash(x + z * 7.1) * 3); this.pools['trunk' + v].push(x, y - 0.1, z, r, s); this.pools['leaf' + v].push(x, y - 0.1, z, r, s); }
+        if (d2 < NEAR) { const v = k >= 1 ? 3 : Math.floor(hash(x + z * 7.1) * 3); const sh = d2 < SH ? '' : 'n'; this.pools['trunk' + sh + v].push(x, y - 0.1, z, r, s); this.pools['leaf' + sh + v].push(x, y - 0.1, z, r, s); }
         else this.pools.farTree.push(x, y, z, r, s);
       }
       const lp = D.iLamp as Float32Array;
@@ -217,11 +224,12 @@ export class Streamer {
       for (let i = 0; i < sg.length; i += 6) for (const k of ['sig', 'sig_red', 'sig_amber', 'sig_green']) this.pools[k].push(sg[i], sg[i + 1], sg[i + 2], sg[i + 3]);
       for (const p of t.props) this.propPools[p.k]?.push(p.x, p.y, p.z, p.rot);
       for (const c of t.cars) {
-        if (c.taken) continue; const P = this.carPools[c.type]; _c.set(c.color);
-        P.paint.push(c.x, c.y, c.z, c.rot, 1, _c); P.glass.push(c.x, c.y, c.z, c.rot); P.trim.push(c.x, c.y, c.z, c.rot);
+        if (c.taken) continue; const d2 = (c.x - focus.x) ** 2 + (c.z - focus.z) ** 2; if (d2 > FARCAR) continue; _c.set(c.color);
+        if (d2 > CAR) { this.farCars.push(c.x, c.y, c.z, c.rot, 1, _c); continue; }
+        const P = this.carPools[c.type]; P.paint.push(c.x, c.y, c.z, c.rot, 1, _c); P.glass.push(c.x, c.y, c.z, c.rot); P.trim.push(c.x, c.y, c.z, c.rot);
       }
     }
-    for (const p of Object.values(this.pools)) p.end(); for (const p of this.propPools) p.end(); for (const c of this.carPools) { c.paint.end(); c.glass.end(); c.trim.end(); }
+    for (const p of Object.values(this.pools)) p.end(); for (const p of this.propPools) p.end(); for (const c of this.carPools) { c.paint.end(); c.glass.end(); c.trim.end(); } this.farCars.end();
   }
 
   // ------------------------------------------------------------------ tile lifecycle
@@ -247,7 +255,7 @@ export class Streamer {
       }
     }
     this.pump();
-    if (this.dirty || this.lastPoolFocus.distanceToSquared(focus) > 70 * 70) this.rebuildPools(focus);
+    if (this.dirty || this.lastPoolFocus.distanceToSquared(focus) > 40 * 40) this.rebuildPools(focus);
     // lights
     this.lampHead.emissiveIntensity = night * 3.2;
     const ph = (time % 30) / 30; const st = ph < 0.45 ? 2 : ph < 0.55 ? 1 : 0; // green, amber, red
@@ -264,7 +272,7 @@ export class Streamer {
       if (this.busy[w]) continue;
       const info = this.queue.shift()!; const t = this.tiles.get(KEY(info.tx, info.tz)); if (!t) { w--; continue; }
       const id = this.nextId++; this.pending.set(id, t); this.busy[w] = id;
-      this.workers[w].postMessage({ type: 'tile', id, file: info.f, tx: info.tx, tz: info.tz, cx: info.cx, cz: info.cz, hero: this.heroes, detail: this.detail });
+      this.workers[w].postMessage({ type: 'tile', id, file: info.f, tx: info.tx, tz: info.tz, cx: info.cx, cz: info.cz, homes: this.homes, detail: this.detail });
     }
   }
   private onWorker(w: number, d: any) {
@@ -344,4 +352,12 @@ export class Streamer {
   groundReady(x: number, z: number) { const t = this.tiles.get(KEY(Math.floor(x / 500), Math.floor(z / 500))); return !!t && t.physics; }
   loadedCount() { let n = 0; for (const t of this.tiles.values()) if (t.state === 'ready') n++; return n; }
   pendingCount() { return this.queue.length + this.pending.size; }
+}
+
+/** a low-detail parked car for distances where the full model is a few pixels: body and cabin */
+function lowCarGeo() {
+  const parts: THREE.BufferGeometry[] = [];
+  const box = (sx: number, sy: number, sz: number, x: number, y: number, c: number) => { const g = new THREE.BoxGeometry(sx, sy, sz).translate(x, y, 0); g.deleteAttribute('uv'); const n = g.attributes.position.count; g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n * 3).fill(c), 3)); parts.push(g); };
+  box(4.5, 0.75, 1.8, 0, 0.6, 1); box(2.3, 0.55, 1.6, -0.2, 1.25, 0.12); box(4.0, 0.36, 1.7, 0, 0.26, 0.05);
+  return mergeGeometries(parts)!;
 }

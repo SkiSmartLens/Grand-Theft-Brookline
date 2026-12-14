@@ -1,7 +1,6 @@
-// Hero houses: hand-detailed, walk-around models for the sites in world.json heroSites
-// (28 Conant Road, 20 Intervale Road and 6 Bellingham Drive). The footprint, height and roof
-// planes are the real ones from the building data; facade details (windows, door, porch, colours)
-// come from public/world/hero-details.json so they can be corrected to match photos.
+// Hand-detailed, walk-around house models for the sites in world.json homeSites. The footprint,
+// height and roof planes are the real ones from the building data; facade details (windows, door,
+// porch, colours) come from public/world/home-details.json.
 import * as THREE from 'three';
 import { Physics, RAPIER, G, groups, quatY } from '../physics/physics';
 import { Terrain } from './terrain';
@@ -9,8 +8,10 @@ import { inPoly, mulberry32 } from '../core/math';
 import { U, foliageMaterial } from '../render/materials';
 import { leafCards, leafTexture } from './props';
 import { whenTexture, useTexture } from '../render/textures';
+import { virtualLight } from '../render/lightPool';
+import { mergeStatic } from '../render/merge';
 
-export interface HeroDetail {
+export interface HomeDetail {
   street?: string; siding?: string; trim?: string; shutters?: string | null; door?: string; roof?: string; foundation?: string;
   sidingType?: 'clapboard' | 'shingle' | 'brick' | 'stucco'; porch?: 'portico' | 'farmer' | 'stoop'; windowsPerFloor?: number; floors?: number;
   chimney?: 'left' | 'right' | 'none'; frontEdge?: number; muntins?: string; note?: string;
@@ -21,7 +22,7 @@ export interface HeroDetail {
   garrison?: boolean;                 // second floor overhangs the first on the front (Garrison colonial)
   deck?: boolean;                     // wood deck with railing and steps on the back wall
   style?: string; source?: string;
-  // fields matched to the owner's front photos
+  // front details
   doorAt?: number;                    // door position along the front wall, 0 = left end seen from the street, 1 = right end
   stone?: number[][];                 // stone veneer panels on the front wall: [from, to (0..1 from the left), top in metres above the floor]
   bigWindow?: number;                 // a wide three-sash picture window on the ground floor at this point (0..1)
@@ -48,7 +49,7 @@ function canvasTex(w: number, h: number, draw: (x: CanvasRenderingContext2D) => 
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-function sidingTextures(type: HeroDetail['sidingType'], seed: number) {
+function sidingTextures(type: HomeDetail['sidingType'], seed: number) {
   const r = mulberry32(seed);
   if (type === 'brick') {
     const col = canvasTex(512, 512, (x) => { x.fillStyle = '#c8c2b6'; x.fillRect(0, 0, 512, 512); for (let j = 0; j < 16; j++) for (let i = -1; i < 8; i++) { const o = j % 2 ? 32 : 0; const v = 0.75 + r() * 0.35; x.fillStyle = `rgb(${150 * v | 0},${68 * v | 0},${50 * v | 0})`; x.fillRect(i * 64 + o + 2, j * 32 + 2, 60, 28); } });
@@ -87,12 +88,12 @@ class Builder {
 }
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-export interface HeroSite { id: string; label: string; x: number; z: number; radius: number; note?: string; building?: any }
+export interface HomeSite { id: string; x: number; z: number; radius: number; note?: string; building?: any }
 
-export class HeroHouse {
+export class HomeModel {
   group = new THREE.Group(); colliders: RAPIER.Collider[] = []; lights: THREE.PointLight[] = []; lantern?: THREE.MeshStandardMaterial;
   front = { x: 0, z: 0, nx: 0, nz: 1, door: new THREE.Vector3() };
-  constructor(public site: HeroSite, public d: HeroDetail) {}
+  constructor(public site: HomeSite, public d: HomeDetail) {}
 
   build(T: Terrain, streets: any, phys: Physics) {
     const b = this.site.building; if (!b) return this;
@@ -114,7 +115,7 @@ export class HeroHouse {
       if (inPoly(mx + nx * 0.2, mz + nz * 0.2, ring)) { nx = -nx; nz = -nz; }
       return { a: p, b: q, L, nx, nz, mx, mz, dx: dx / L, dz: dz / L };
     });
-    // front: the long edge facing the named street
+    // front: the chosen edge, or the long edge facing the nearest street
     let fi = D.frontEdge ?? -1;
     if (fi < 0) {
       let sp: number[] | null = null, best = 1e18;
@@ -166,7 +167,7 @@ export class HeroHouse {
     this.lantern = new THREE.MeshStandardMaterial({ color: 0xfff2d0, emissive: 0xffc070, emissiveIntensity: 0, roughness: 0.2, transparent: true, opacity: 0.9 });
     U; // shared uniforms available for later weathering
 
-    const G = this.group; G.name = 'hero ' + this.site.id;
+    const G = this.group; G.name = 'home ' + this.site.id;
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, cast = true) => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; G.add(o); return o; };
     const boxAt = (w: number, h: number, dd: number, x: number, y: number, z: number, rot: number, m: THREE.Material, cast = true) => { const o = mesh(new THREE.BoxGeometry(w, h, dd), m, cast); o.position.set(x, y, z); o.rotation.y = rot; return o; };
 
@@ -297,7 +298,7 @@ export class HeroHouse {
         [x, z] = at(0.15, s); const l = mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.32, 8), this.lantern, false); l.position.set(x, floorY + 1.85, z);
         const lc = mesh(new THREE.ConeGeometry(0.12, 0.12, 8), new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.7, roughness: 0.4 })); lc.position.set(x, floorY + 2.07, z);
       }
-      [x, z] = at(1.2); const pl = new THREE.PointLight(0xffc27a, 0, 9, 2); pl.position.set(x, floorY + 2.2, z); G.add(pl); this.lights.push(pl);
+      [x, z] = at(1.2); const pl = new THREE.PointLight(0xffc27a, 0, 9, 2); pl.position.set(x, floorY + 2.2, z); virtualLight(pl, G); this.lights.push(pl);
       // walkway to the street
       const walkLen = di === fi ? 14 : 5; for (let s = 0; s < walkLen; s++) { [x, z] = at(depth + 0.6 + nSteps * 0.32 + s * 0.9); const y = T.height(x, z); const slab = boxAt(1.2, 0.1, 0.85, x, y + 0.03, z, rot, walkM, false); slab.receiveShadow = true; walkEnd = [x, z]; }
       // foundation shrubs
@@ -348,13 +349,6 @@ export class HeroHouse {
       const post = mesh(new THREE.BoxGeometry(0.1, 1.1, 0.1), trim); post.position.set(x + F.dx * 1.2, y + 0.55, z + F.dz * 1.2);
       const box = mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.48, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, metalness: 0.6, roughness: 0.4 })); box.position.set(x + F.dx * 1.2, y + 1.15, z + F.dz * 1.2); box.rotation.y = -Math.atan2(F.dz, F.dx) + Math.PI / 2; }
 
-    // house number plaque beside the door
-    {
-      const num = (this.site.label.match(/^\d+/) || [''])[0];
-      const tex = canvasTex(128, 64, (x) => { x.fillStyle = '#1c1c1c'; x.fillRect(0, 0, 128, 64); x.fillStyle = '#d9b45a'; x.font = 'bold 46px Georgia, serif'; x.textAlign = 'center'; x.fillText(num, 64, 50); });
-      const pl = mesh(new THREE.PlaneGeometry(0.36, 0.18), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 }), false);
-      pl.position.set(doorX + DE.nx * 0.09 + DE.dx * 1.0, floorY + 1.6, doorZ + DE.nz * 0.09 + DE.dz * 1.0); pl.rotation.y = Math.atan2(DE.nx, DE.nz);
-    }
 
     // ---------------- Garrison overhang: the second floor sits 42 cm proud of the first on the front
     if (D.garrison && floors >= 2) {
@@ -442,7 +436,7 @@ export class HeroHouse {
     const pts: number[] = []; for (const p of ring) pts.push(p[0], p[1]);
     phys.addFootprint(pts, g0, eave, this.colliders);
 
-    // ================= details matched to the owner's front photos (hero-details.json) =================
+    // ================= front details (home-details.json) =================
     const Fr = -Math.atan2(F.dz, F.dx);
     const fAt = (t: number, k: number) => [F.a[0] + F.dx * t + F.nx * k, F.a[1] + F.dz * t + F.nz * k];
     const solid = (hx: number, hy: number, hz: number, x: number, y: number, z: number, rot: number) =>
@@ -542,7 +536,7 @@ export class HeroHouse {
       const head = mesh(new THREE.CylinderGeometry(0.17, 0.1, 0.42, 6), this.lantern!, false); head.position.set(px, y + 2.33, pz);
       const cap = mesh(new THREE.ConeGeometry(0.22, 0.2, 6), black); cap.position.set(px, y + 2.64, pz);
       solid(0.08, 1.2, 0.08, px, y + 1.2, pz, 0);
-      const pl = new THREE.PointLight(0xffc27a, 0, 12, 2); pl.position.set(px, y + 2.3, pz); G.add(pl); this.lights.push(pl);
+      const pl = new THREE.PointLight(0xffc27a, 0, 12, 2); pl.position.set(px, y + 2.3, pz); virtualLight(pl, G); this.lights.push(pl);
     }
 
     // black iron railings where the walk starts at the street
@@ -616,6 +610,7 @@ export class HeroHouse {
       solid(0.55, 3.5, 0.55, x, y + 3.5, z, 0);
     }
 
+    mergeStatic(G);
     return this;
   }
 

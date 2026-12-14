@@ -5,6 +5,7 @@
 // furniture along the sidewalks: street trees in grates, acorn lamps that light up at night,
 // parking meters, benches, trash cans, bike racks and hydrants.
 import * as THREE from 'three';
+import { virtualLight } from '../render/lightPool';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Physics, G, groups, RAPIER, quatY } from '../physics/physics';
 import { Terrain } from './terrain';
@@ -125,7 +126,7 @@ export class Showcase {
     const vm = new THREE.MeshStandardMaterial({ map: vt, emissiveMap: vt, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.4 }); this.glow.push(vm);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 5.6, 0.95), [vm, vm, body, body, body, body]);
     blade.position.set(x + fx * 0.65 - tx * 3.2, g + 7.2, z + fz * 0.65 - tz * 3.2); blade.rotation.y = rot; blade.castShadow = true; this.group.add(blade);
-    const light = new THREE.PointLight(0xffc77a, 0, 16, 2); light.position.set(x + fx * 3, g + 3, z + fz * 3); this.group.add(light); this.lights.push(light);
+    const light = new THREE.PointLight(0xffc77a, 0, 16, 2); light.position.set(x + fx * 3, g + 3, z + fz * 3); virtualLight(light, this.group); this.lights.push(light);
   }
 
   // ------------------------------------------------------------------ street furniture
@@ -195,7 +196,7 @@ export class Showcase {
     // a few real lights at the lamps nearest the start, so the corner glows at night
     const v = new THREE.Vector3();
     sets.lamp.map((m) => v.setFromMatrixPosition(m).clone()).sort((a, b) => Math.hypot(a.x - C.x, a.z - C.z) - Math.hypot(b.x - C.x, b.z - C.z)).slice(0, 6)
-      .forEach((p) => { const l = new THREE.PointLight(0xffd6a0, 0, 22, 2); l.position.set(p.x, p.y + 3.9, p.z); this.group.add(l); this.lights.push(l); });
+      .forEach((p) => { const l = new THREE.PointLight(0xffd6a0, 0, 22, 2); l.position.set(p.x, p.y + 3.9, p.z); virtualLight(l, this.group); this.lights.push(l); });
   }
 
   private solid(hx: number, hy: number, hz: number, x: number, y: number, z: number) {

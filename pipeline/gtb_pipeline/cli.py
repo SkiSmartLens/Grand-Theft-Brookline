@@ -54,7 +54,7 @@ def cmd_build(a):
         elif tz:
             label = {"O_7": "Georges Island (Boston Harbor)"}.get(tile, f"Boston tile {tile}")
             W.regions.append(regions.write_boston_tile(Wt, a.out, tile.lower(), label))
-    print("[3/5] detail tiers and hero sites")
+    print("[3/5] detail tiers and house sites")
     detail.apply(W, a.detail)
     print("[4/5] tiles, far LOD, terrain, collision")
     tiles.build(W, a.out)

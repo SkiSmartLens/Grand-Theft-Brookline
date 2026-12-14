@@ -99,7 +99,7 @@ const LC_Y: Record<string, number> = { lc_road: 0.03, lc_walk: 0.16, lc_park: 0.
 const MKC = [srgb(0xe0b03a), srgb(0xeeeeea), srgb(0xeeeeea), srgb(0xf0f0ee), srgb(0xf0f0ee)], MKW = [0.13, 0.13, 0.13, 0.55, 0.4];
 
 // ---------------------------------------------------------------- tile
-interface TileMsg { detail?: number[] | null; id: number; file: string; tx: number; tz: number; cx: number; cz: number; hero: number[][] }
+interface TileMsg { detail?: number[] | null; id: number; file: string; tx: number; tz: number; cx: number; cz: number; homes: number[][] }
 
 function buildTile(m: TileMsg, A: Arrays, H: any) {
   const { cx, cz } = m;
@@ -128,7 +128,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
   const gb = new GB();
   const colliders: number[] = []; // per building: kind(0 hull,1 walls), y0, y1, nPts, pts...
   const bf = A.b_f as Float32Array, bi = A.b_i as Int32Array;
-  const heroIdx = new Set<number>();
+  const homeIdx = new Set<number>();
   if (bf) {
     const ring = A.ring as Int32Array, pt = A.pt as Int16Array, ef = A.ef as Uint8Array, rect = A.rect as Float32Array;
     const nb = bf.length / 5;
@@ -147,9 +147,9 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
         rings.push([R, F]);
       }
       if (!rings.length || rings[0][0].length < 3) continue;
-      // hero buildings are replaced by hand-built models
+      // hand-built houses replace these buildings
       const c0 = rings[0][0].reduce((a, p) => [a[0] + p[0] / rings[0][0].length, a[1] + p[1] / rings[0][0].length], [0, 0]);
-      if (tier === 2 && m.hero.some((hh) => Math.hypot(hh[0] - c0[0], hh[1] - c0[1]) < 3)) { heroIdx.add(k); continue; }
+      if (tier === 2 && m.homes.some((hh) => Math.hypot(hh[0] - c0[0], hh[1] - c0[1]) < 3)) { homeIdx.add(k); continue; }
       let g = 1e9; for (const p of rings[0][0]) g = Math.min(g, T.height(p[0], p[1]));
       // Boston 3D mesh: use the surveyed model directly
       const mi = meshOf.get(k);
@@ -301,7 +301,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
     // collision footprints
     const cr = A.col_ring as Int32Array, cp = A.col_pt as Int16Array;
     if (cr) for (let i = 0; i < cr.length; i += 3) {
-      const ps = cr[i], pn = cr[i + 1], k = cr[i + 2]; if (heroIdx.has(k) || meshOf.has(k)) continue;
+      const ps = cr[i], pn = cr[i + 1], k = cr[i + 2]; if (homeIdx.has(k) || meshOf.has(k)) continue;
       const pts: number[] = []; let g = 1e9;
       for (let v = 0; v < pn; v++) { const x = cx + cp[(ps + v) * 2] / 10, z = cz + cp[(ps + v) * 2 + 1] / 10; pts.push(x, z); g = Math.min(g, T.height(x, z)); }
       const h = bf[k * 5], mh = bf[k * 5 + 1];
@@ -376,8 +376,8 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
     const P = new FB(60000), N = new FB(60000), U = new FB(40000), K = new FB(20000); const segs: number[] = [];
     if (f) for (let i = 0; i < f.length; i += 5) {
       const k = f[i], X0 = cx + f[i + 1] / 10, Z0 = cz + f[i + 2] / 10, X1 = cx + f[i + 3] / 10, Z1 = cz + f[i + 4] / 10; const L = hyp(X1 - X0, Z1 - Z0); if (L < 0.1 || k < 1 || k > 6) continue;
-      // the hero lots are laid out by hand (hero.ts), so no guessed lot fences cut across their front yards
-      if (m.hero.some((hh) => hyp(hh[0] - (X0 + X1) / 2, hh[1] - (Z0 + Z1) / 2) < 30)) continue;
+      // hand-built lots are laid out in homes.ts, so no guessed lot fences cut across their front yards
+      if (m.homes.some((hh) => hyp(hh[0] - (X0 + X1) / 2, hh[1] - (Z0 + Z1) / 2) < 30)) continue;
       const hgt = FH[k] * (0.9 + 0.2 * hash(X0 * 0.13 + Z0)); const th = k === 3 ? 0.45 : k === 4 ? 0.8 : 0.06; const nx = -(Z1 - Z0) / L, nz = (X1 - X0) / L;
       const ns = Math.max(1, Math.ceil(L / 3)); let u = 0;
       for (let s = 0; s < ns; s++) {

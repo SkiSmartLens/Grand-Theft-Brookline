@@ -10,7 +10,6 @@ Open the site and pick a version on the start screen:
   high-detail zone around the start at Coolidge Corner with the real shops' names.
 
 You start where Ivaan's version starts: Beacon Street at Coolidge Corner, by the S.S. Pierce Building.
-The three hand-built houses (20 Intervale Road, 6 Bellingham Drive, 28 Conant Road) are under Travel in the Esc menu.
 
 ## Run it
 

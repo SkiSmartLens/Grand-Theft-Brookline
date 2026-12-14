@@ -13,7 +13,7 @@ HSRC = ["measured", "floors", "osm_levels", "estimated", "massgis_estimate", "as
 LANDCOVER = ["park", "wood", "golf", "green", "cem", "pitch", "lot", "sand", "path", "rail",
              "platform", "water", "road", "walk"]
 # Detail tiers
-TIER_NORMAL, TIER_HIGH, TIER_HERO = 0, 1, 2
+TIER_NORMAL, TIER_HIGH, TIER_HOME = 0, 1, 2
 
 
 @dataclass
@@ -86,7 +86,7 @@ class World:
     streets: dict = field(default_factory=dict)        # street graph (names, nodes, edges)
     pois: dict = field(default_factory=dict)           # places, landmarks, stops, shops, areas
     credits: list = field(default_factory=list)
-    hero_sites: list = field(default_factory=list)
+    home_sites: list = field(default_factory=list)
 
     def ground(self, x, z):
         x = np.asarray(x, dtype=np.float64)

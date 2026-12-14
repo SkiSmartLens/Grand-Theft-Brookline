@@ -6,10 +6,11 @@ import { Gfx, Weather } from './render/renderer';
 import { U } from './render/materials';
 import { Input } from './core/input';
 import { Audio } from './core/audio';
-import { loadSettings, Settings } from './core/settings';
+import { loadSettings, Settings, LOD } from './core/settings';
 import { Physics, RAPIER, G, groups } from './physics/physics';
 import { Streamer, ParkedCar } from './world/streamer';
-import { HeroHouse, HeroSite } from './world/hero';
+import { HomeModel, HomeSite } from './world/homes';
+import { virtualLight, lightPool } from './render/lightPool';
 import { Region } from './world/region';
 import { Showcase } from './world/showcase';
 import { loadCarModels } from './vehicles/glbCars';
@@ -35,11 +36,11 @@ const SAFEHOUSES: Record<string, { label: string; x: number; z: number }> = {
 };
 
 interface Remote { id: string; name: string; avatar: Avatar; body: RAPIER.RigidBody; collider: RAPIER.Collider; weapon: string; lookKey: string; last: THREE.Vector3; speed: number; inCar: boolean }
-interface Pickup { mesh: THREE.Object3D; x: number; y: number; z: number; amount: number }
+interface Pickup { mesh: THREE.Object3D; x: number; y: number; z: number; amount: number; unlight?: () => void }
 interface StreetPt { x: number; z: number; s: number; dir: number }
 /** Coolidge Corner Theatre (290 Harvard St, Overture address point) and the old game's start, 40 m east and 60 m south of it */
-const THEATRE = { x: 5191.3, z: 1554.0 };
-const START = new THREE.Vector3(THEATRE.x + 40, 0, THEATRE.z + 60);
+const START = new THREE.Vector3(5227.8, 0, 1591.9); // Ivaan's spawn (same frame as /classic)
+const START_YAW = Math.atan2(-0.9281, 0.3722); // his heading, along Beacon Street
 const CORNER = { x: 5281.3, z: 1599.2 }; // Coolidge Corner (Beacon St and Harvard St)
 interface Wreck { v: Vehicle; t: number }
 
@@ -51,7 +52,7 @@ export class Game {
   canvas = el<HTMLCanvasElement>('game');
   gfx!: Gfx; input!: Input; phys!: Physics; streamer!: Streamer; player!: Player; cam!: CameraRig; weapons!: Weapons;
   audio = new Audio(); store!: ProfileStore; shop!: Shop; hud!: Hud; net!: Net;
-  heroes: HeroHouse[] = []; showcase: Showcase | null = null; regions = new Map<string, Region>();
+  homes: HomeModel[] = []; showcase: Showcase | null = null; regions = new Map<string, Region>();
   car: Vehicle | null = null; vehicles = new Map<string, Vehicle>(); wrecks: Wreck[] = []; delivered: string | null = null;
   remotes = new Map<string, Remote>(); colliderToRemote = new Map<number, string>(); colliderToVehicle = new Map<number, string>();
   weapon = 'pistol'; mag: Record<string, number> = {}; reloadT = 0; fireT = 0; aiming = false; scoped = false;
@@ -72,7 +73,7 @@ export class Game {
     this.audio.setVolume(this.settings.volume);
 
     this.streamer = new Streamer(WORLD, this.phys); this.streamer.detail = [CORNER.x, CORNER.z, 260];
-    this.streamer.radius = this.settings.tileRadius; this.streamer.physicsRadius = 1;
+    this.streamer.radius = this.settings.tileRadius; this.streamer.physicsRadius = 1; this.streamer.lod = { ...LOD[this.settings.quality] };
     await this.streamer.init((s) => progress(s, 0.15));
     this.gfx.scene.add(this.streamer.root);
     this.indexStreets();
@@ -88,29 +89,17 @@ export class Game {
     this.weapons.onExplode = (at, owner, local, w) => this.explosion(at, WEAPONS[w]?.splash ?? 8, WEAPONS[w]?.dmg ?? 200, local);
     this.gfx.scene.add(this.weapons.group);
 
-    // hero houses
-    progress('Building 28 Conant Road, 20 Intervale Road and Bellingham', 0.4);
-    const details = await (await fetch(WORLD + 'hero-details.json')).json().catch(() => ({}));
-    for (const site of this.streamer.world.heroSites as HeroSite[]) {
-      const h = new HeroHouse(site, details[site.id] ?? {}).build(this.streamer.terrain, this.streamer.streets, this.phys);
-      this.heroes.push(h); this.gfx.scene.add(h.group);
+    // hand-built houses
+    progress('Building houses', 0.4);
+    const details = await (await fetch(WORLD + 'home-details.json')).json().catch(() => ({}));
+    for (const site of (this.streamer.world.homeSites ?? []) as HomeSite[]) {
+      const h = new HomeModel(site, details[site.id] ?? {}).build(this.streamer.terrain, this.streamer.streets, this.phys);
+      this.homes.push(h); this.gfx.scene.add(h.group);
     }
-    // start where Ivaan's version starts: it takes the street nearest a point 40 m east and 60 m
-    // south of the Coolidge Corner Theatre (290 Harvard St) and steps onto the sidewalk. That street
-    // is Beacon Street, so the player starts on the north sidewalk of Beacon Street a few steps west
-    // of the Harvard Street corner, facing Coolidge Corner.
+    // start exactly where Ivaan's version starts: on the Beacon Street sidewalk west of Coolidge
+    // Corner, facing along the street (same spot and heading as /classic)
+    this.home.copy(START); this.homeYaw = START_YAW;
     if (!this.streetNames.length) this.indexStreets();
-    this.home.copy(START); this.homeYaw = 0;
-    {
-      const p = this.nearestStreet(START.x, START.z, 150);
-      if (p) {
-        const dx = Math.cos(p.dir), dz = Math.sin(p.dir); const t = (START.x - p.x) * dx + (START.z - p.z) * dz;
-        const cx = p.x + dx * t, cz = p.z + dz * t; const w = (this.streamer.streets?.streets?.[p.s]?.w ?? 12) / 2 + 2.2;
-        let nx = -dz, nz = dx; if (nx * (THEATRE.x - cx) + nz * (THEATRE.z - cz) < 0) { nx = -nx; nz = -nz; }
-        this.home.set(cx + nx * w, 0, cz + nz * w);
-        this.homeYaw = Math.atan2(CORNER.x - this.home.x, CORNER.z - this.home.z);
-      }
-    }
 
     // the most detailed part of the map: 300 m around the start
     await loadCarModels(BASE);
@@ -168,12 +157,15 @@ export class Game {
     const h = this.hud;
     h.onChat = (t) => { if (this.net.online) this.net.send({ t: 'chat', text: t }); else h.chat('You', t); };
     h.onSettings = (s) => {
-      this.settings = s; this.gfx.applySettings(); this.streamer.radius = s.tileRadius;
+      this.settings = s; this.gfx.applySettings(); this.streamer.radius = s.tileRadius; this.streamer.lod = { ...LOD[s.quality] }; this.streamer.markDirty();
       this.cam.baseFov = s.fov; this.audio.setVolume(s.volume); if (s.name) { this.net.name = s.name; this.store.profile.name = s.name; }
     };
+    h.onFullscreen = () => this.toggleFullscreen();
+    h.labels = this.streetLabels();
     h.onTeleport = (x, z) => { const p = this.nearestStreet(x, z, 400) ?? { x, z, dir: 0, s: -1 }; this.teleport(p.x, p.z, Math.PI / 2 - p.dir); h.toggleBig(false); };
     h.onMenuAction = (a) => {
       if (a === 'resume') { this.menu(false); return; }
+      if (a === 'fullscreen') { this.toggleFullscreen(); return; }
       if (a === 'public') { this.net.connect(); this.menu(false); return; }
       if (a === 'private') { const code = Math.random().toString(36).slice(2, 7).toUpperCase(); this.net.connect(code, true); this.hud.toast(`Private session ${code}. Friends join with that code.`); this.menu(false); return; }
       if (a === 'join') { const code = prompt('Session code')?.trim().toUpperCase(); if (code) { this.net.connect(code, true); this.menu(false); } return; }
@@ -193,6 +185,24 @@ export class Game {
     else this.hud.net('Offline');
   }
 
+  toggleFullscreen() {
+    const d = document as any;
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen ?? d.webkitExitFullscreen)?.call(d);
+    else { const el = document.documentElement as any; (el.requestFullscreen ?? el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' })?.catch?.(() => {}); }
+  }
+  /** One label per stretch of named street, for the full map. */
+  private streetLabels() {
+    const S = this.streamer.streets; const out: { x: number; z: number; a: number; n: string; L: number }[] = []; if (!S) return out;
+    for (const e of S.edges as number[][]) {
+      const n = S.streets[e[2]]?.n; if (!n) continue;
+      let L = 0; const seg: number[] = []; for (let i = 3; i + 3 < e.length; i += 2) { const l = Math.hypot(e[i + 2] - e[i], e[i + 3] - e[i + 1]); seg.push(l); L += l; }
+      if (L < 60) continue;
+      let u = L / 2, k = 0; while (k < seg.length - 1 && u > seg[k]) { u -= seg[k]; k++; }
+      const i = 3 + k * 2, t = seg[k] ? u / seg[k] : 0;
+      out.push({ x: e[i] + (e[i + 2] - e[i]) * t, z: e[i + 1] + (e[i + 3] - e[i + 1]) * t, a: Math.atan2(e[i + 3] - e[i + 1], e[i + 2] - e[i]), n, L });
+    }
+    return out.sort((a, b) => b.L - a.L);
+  }
   private indexStreets() {
     const S = this.streamer.streets; if (!S) return;
     this.streetNames = S.streets.map((s: any) => s.n);
@@ -210,15 +220,42 @@ export class Game {
     return best;
   }
   groundY(x: number, z: number) {
-    const r = this.phys.ray({ x, y: 400, z }, { x: 0, y: -1, z: 0 }, 800, groups(G.WORLD, G.WORLD | G.PROP));
-    return r ? r.p.y : this.streamer.terrain.height(x, z);
+    const h = this.streamer.terrain.height(x, z);
+    const r = this.phys.ray({ x, y: h + 2.5, z }, { x: 0, y: -1, z: 0 }, 6, groups(G.WORLD, G.WORLD | G.PROP));
+    return r ? r.p.y : h;
+  }
+  /** True when a standing player at (x, z) would not overlap a building, wall or prop. */
+  openAt(x: number, z: number) {
+    const y = this.groundY(x, z) + 0.95; let hit = false;
+    const shape = new RAPIER.Capsule(0.55, 0.36);
+    this.phys.world.intersectionsWithShape({ x, y, z }, { x: 0, y: 0, z: 0, w: 1 }, shape, () => { hit = true; return false; }, undefined, groups(G.PLAYER, G.WORLD | G.PROP | G.VEH), undefined, this.player?.body);
+    return !hit;
+  }
+  /** The nearest spot to (x, z) where the player can stand: the point itself, else a nearby street. */
+  openSpot(x: number, z: number): { x: number; z: number } {
+    if (this.openAt(x, z)) return { x, z };
+    for (let r = 2; r <= 30; r += 2) for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (this.openAt(px, pz)) return { x: px, z: pz };
+    }
+    const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
+  }
+  private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
+  /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
+  private unstick(dt: number, wantMove: boolean) {
+    const P = this.player; if (!P || this.car || P.dead || this.waitGround) { this.stuckT = 0; return; }
+    this.stuckCheck -= dt; if (this.stuckCheck > 0) return; this.stuckCheck = 0.5;
+    const inside = !this.openAt(P.pos.x, P.pos.z) && P.pos.y < this.groundY(P.pos.x, P.pos.z) + 2.5;
+    const moved = Math.hypot(P.pos.x - this.lastPos.x, P.pos.z - this.lastPos.z); this.lastPos.copy(P.pos);
+    if (inside || (wantMove && moved < 0.05)) this.stuckT += 0.5; else this.stuckT = 0;
+    if (this.stuckT >= (inside ? 1 : 3)) { this.stuckT = 0; const o = this.openSpot(P.pos.x, P.pos.z); P.teleport(o.x, this.groundY(o.x, o.z), o.z); }
   }
 
   // ------------------------------------------------------------------ frame
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
     const dt = Math.min(0.1, (now - this.prevT) / 1000); this.prevT = now; this.time += dt;
-    try { this.tick(dt); } catch (e) { console.error(e); }
+    try { this.tick(dt); this.gfx.adapt(dt); } catch (e) { console.error(e); }
     this.input.endFrame();
   }
 
@@ -234,9 +271,11 @@ export class Game {
     if (!this.hud.menuOpen && !this.hud.chatting) {
       if (I.hit('KeyI')) { this.shop.toggle(); this.audio.click(); }
       if (I.hit('KeyM') && !this.shop.open) this.hud.toggleBig();
+      if (I.hit('KeyT')) { if (this.hud.swallowT) this.hud.swallowT = false; else if (!this.shop.open && !this.hud.bigMap) this.hud.toggleBig(true); }
+      if (I.hit('KeyO')) this.toggleFullscreen();
     }
     if (I.enabled) {
-      if (I.hit('KeyT', 'Enter')) this.hud.openChat();
+      if (I.hit('Enter', 'KeyY')) this.hud.openChat();
       if (I.hit('KeyF')) this.car ? this.exitCar() : this.tryEnter();
       if (I.hit('KeyV')) { const own = this.store.profile.owned.find((id) => id.startsWith('v_') && id === this.store.profile.equip.vehicle) ?? this.store.profile.owned.find((id) => id.startsWith('v_')); if (own) this.deliverCar(ITEM[own].data!.model as string); else this.hud.toast('You do not own a car yet. Buy one in the shop (I), or press F next to a parked car.'); }
       if (I.hit('KeyH') && this.car) { if (this.car.T.id === 'police') this.car.siren = !this.car.siren; else this.car.lightsOn = !this.car.lightsOn; }
@@ -252,11 +291,12 @@ export class Game {
     const fp = this.car ? this.car.pos() : P.pos;
     const ready = this.streamer.groundReady(fp.x, fp.z) || this.inRegion(fp);
     if (!ready && !this.waitGround) { this.waitGround = true; this.hud.help('Loading this part of Brookline…'); }
-    if (ready && this.waitGround) { this.waitGround = false; if (!this.car) { const y = this.groundY(P.pos.x, P.pos.z); if (P.pos.y < y + 0.5 || P.pos.y > y + 40) P.teleport(P.pos.x, y, P.pos.z); } this.hud.help(''); }
+    if (ready && this.waitGround) { this.waitGround = false; if (!this.car) { const o = this.openSpot(P.pos.x, P.pos.z); const y = this.groundY(o.x, o.z); if (o.x !== P.pos.x || o.z !== P.pos.z || P.pos.y < y + 0.5 || P.pos.y > y + 40) P.teleport(o.x, y, o.z); } this.hud.help(''); }
 
     // ---- input to the player or the car
     const wantAim = I.enabled && I.mouse.right && !this.car && !P.dead;
     const def = WEAPONS[this.weapon]; this.aiming = wantAim && def.slot > 0; this.scoped = this.aiming && !!def.scope;
+    this.unstick(dt, I.enabled && (I.down('KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight')));
     const move = { fwd: I.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']), right: I.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']), sprint: I.down('ShiftLeft', 'ShiftRight'), jump: I.hit('Space'), crouch: I.down('KeyC', 'ControlLeft'), camYaw: this.cam.footYaw(), aiming: this.aiming };
     const drive: DriveInput = { throttle: I.down('KeyW', 'ArrowUp') ? 1 : 0, brake: I.down('KeyS', 'ArrowDown') ? 1 : 0, steer: I.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']), handbrake: I.down('Space'), nitro: I.down('ShiftLeft', 'ShiftRight') };
     let jumped = move.jump;
@@ -304,8 +344,8 @@ export class Game {
     // ---- world
     const focus = this.car ? this.car.pos() : P.pos;
     this.streamer.update(focus, dt, this.gfx.nightness, U.time.value);
-    this.gfx.update(dt, focus);
-    for (const h of this.heroes) h.update(this.gfx.nightness);
+    this.gfx.update(dt, focus); lightPool?.update(dt, this.gfx.camera.position);
+    for (const h of this.homes) h.update(this.gfx.nightness);
     this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
     this.updateWrecks(dt);
     this.updatePickups(dt, focus);
@@ -340,7 +380,6 @@ export class Game {
     this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
       loc: this.locationName(focus), clock: this.gfx.clock(), speed: this.car ? this.car.speed() : null, nitro: this.car && this.car.mods.nitro ? this.car.nitroFuel : null, aiming: this.aiming, scoped: this.scoped, fps: this.settings.showFps ? this.fps : undefined });
     const blips: Blip[] = [];
-    for (const h of this.heroes) blips.push({ x: h.site.x, z: h.site.z, color: '#ffd84a', label: h.site.label, size: 6 });
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
     for (const v of this.vehicles.values()) if (!v.remote && v !== this.car) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
     for (const r of this.remotes.values()) blips.push({ x: r.avatar.root.position.x, z: r.avatar.root.position.z, color: '#ff5a5a', label: r.name, size: 5 });
@@ -348,10 +387,12 @@ export class Game {
     // heading: map rotates so the way we face points up. Forward on foot is (sin yaw, cos yaw); north is -z.
     const yaw = this.car ? this.car.yaw() + Math.PI / 2 : this.cam.footYaw();
     this.hud.drawMap(focus.x, focus.z, Math.PI - yaw, blips);
+    this.hud.keys(this.car
+      ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
+      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['1-7', 'weapons'], ['F', 'take a car'], ['V', 'your car'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
   }
 
   locationName(p: THREE.Vector3) {
-    for (const h of this.heroes) if (Math.hypot(p.x - h.site.x, p.z - h.site.z) < 45) return h.site.label;
     for (const r of this.regions.values()) if (Math.hypot(p.x - r.center.x, p.z - r.center.z) < 1600) return r.info.label;
     const s = this.nearestStreet(p.x, p.z, 50); const street = s ? this.streetNames[s.s] : '';
     let place = '', bd = 1e12; for (const pl of this.streamer.world.pois?.places ?? []) { const d = (pl.x - p.x) ** 2 + (pl.z - p.z) ** 2; if (d < bd) { bd = d; place = pl.n; } }
@@ -526,8 +567,6 @@ export class Game {
     if (this.waitGround) this.hud.help('Loading this part of Brookline…');
   }
   async travel(id: string) {
-    const hero = this.heroes.find((h) => h.site.id === id);
-    if (hero) { const f = hero.front; this.teleport(f.x + f.nx * 7, f.z + f.nz * 7, Math.atan2(-f.nx, -f.nz)); return; }
     if (id === 'coolidge') { const s = this.nearestStreet(5281.3, 1599.2, 200); if (s) this.teleport(s.x, s.z, Math.PI / 2 - s.dir); return; }
     const info = (this.streamer.world.regions ?? []).find((r: any) => r.id === id);
     if (info) {
@@ -562,8 +601,8 @@ export class Game {
         const m = new THREE.Group();
         const bills = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.22), new THREE.MeshStandardMaterial({ color: 0x4f9a52, emissive: 0x1d5a22, emissiveIntensity: 0.6, roughness: 0.6 }));
         const band = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.15, 0.23), new THREE.MeshStandardMaterial({ color: 0xe8e0c0 }));
-        m.add(bills, band); const glow = new THREE.PointLight(0x5cff7a, 6, 6, 2); glow.position.y = 0.4; m.add(glow);
-        m.position.set(s.x, y, s.z); this.gfx.scene.add(m); this.pickups.push({ mesh: m, x: s.x, y, z: s.z, amount });
+        m.add(bills, band); const glow = new THREE.PointLight(0x5cff7a, 6, 6, 2); glow.position.y = 0.4;
+        m.position.set(s.x, y, s.z); this.gfx.scene.add(m); this.pickups.push({ mesh: m, x: s.x, y, z: s.z, amount, unlight: virtualLight(glow, m) });
       }
     }
     const P = this.car ? this.car.pos() : this.player.feet();
@@ -574,7 +613,7 @@ export class Game {
       else if (d > 450) this.dropPickup(i);
     }
   }
-  private dropPickup(i: number) { const p = this.pickups[i]; this.gfx.scene.remove(p.mesh); p.mesh.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); this.pickups.splice(i, 1); }
+  private dropPickup(i: number) { const p = this.pickups[i]; p.unlight?.(); this.gfx.scene.remove(p.mesh); p.mesh.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); this.pickups.splice(i, 1); }
   private updateEconomy(dt: number) {
     // safehouse income offline (the server pays it online): income is per game hour = one real minute
     this.incomeT -= dt; if (this.incomeT > 0) return; this.incomeT = 60;

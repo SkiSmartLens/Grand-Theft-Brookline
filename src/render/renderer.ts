@@ -4,6 +4,7 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, VignetteEffect, BrightnessContrastEffect, HueSaturationEffect } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { U } from './materials';
+import { LightPool, setLightPool } from './lightPool';
 import { NOISE } from './glsl';
 import { clamp, lerp } from '../core/math';
 import type { Settings } from '../core/settings';
@@ -53,7 +54,7 @@ export class Gfx {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping; // done in post
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.camera = new THREE.PerspectiveCamera(65, 1, 0.1, 9000);
     this.scene.fog = new THREE.FogExp2(0xbfd1e5, 0.00012);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -77,6 +78,7 @@ export class Gfx {
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.6;
     this.scene.add(this.sun, this.sun.target, this.moon, this.moon.target, this.hemi);
 
+    setLightPool(new LightPool(this.scene, 4));
     this.makeStars(); this.makeClouds(); this.makeRain();
     this.applySettings();
   }
@@ -84,17 +86,32 @@ export class Gfx {
   applySettings() {
     const s = this.settings;
     const q = s.quality;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'low' ? 0.75 : q === 'medium' ? 1 : q === 'high' ? 1.25 : 2) * s.resolutionScale);
-    const sm = q === 'low' ? 1024 : q === 'medium' ? 2048 : 4096;
+    this.renderer.setPixelRatio(this.pixelRatio());
+    const sm = q === 'low' ? 1024 : q === 'ultra' ? 4096 : 2048;
     this.sun.shadow.mapSize.set(sm, sm);
     this.sun.shadow.map?.dispose(); (this.sun.shadow as any).map = null;
-    this.shadowRadius = q === 'low' ? 60 : q === 'medium' ? 85 : q === 'high' ? 110 : 140;
+    this.shadowRadius = q === 'low' ? 50 : q === 'medium' ? 70 : q === 'high' ? 100 : 140;
     const c = this.sun.shadow.camera as THREE.OrthographicCamera;
     c.left = c.bottom = -this.shadowRadius; c.right = c.top = this.shadowRadius; c.near = 1; c.far = 900; c.updateProjectionMatrix();
     this.renderer.shadowMap.enabled = s.shadows;
     this.camera.fov = s.fov; this.camera.far = s.viewDistance + 3000; this.camera.updateProjectionMatrix();
     this.buildComposer();
     this.resize();
+  }
+
+  /** device pixels per CSS pixel for the preset, times the user's scale and the automatic scale */
+  private pixelRatio() {
+    const q = this.settings.quality;
+    return Math.min(window.devicePixelRatio, q === 'low' ? 0.75 : q === 'medium' ? 1 : q === 'high' ? 1.25 : 2) * this.settings.resolutionScale * this.dynScale;
+  }
+  /** automatic resolution: lower the render resolution when frames are slow, raise it again when there is headroom */
+  dynScale = 1; private frameAvg = 1 / 60; private adaptT = 0;
+  adapt(dt: number) {
+    if (!this.settings.autoResolution) { if (this.dynScale !== 1) { this.dynScale = 1; this.renderer.setPixelRatio(this.pixelRatio()); this.resize(); } return; }
+    this.frameAvg += (Math.min(dt, 0.1) - this.frameAvg) * 0.05; this.adaptT += dt; if (this.adaptT < 1.5) return; this.adaptT = 0;
+    let s = this.dynScale;
+    if (this.frameAvg > 1 / 45) s = Math.max(0.55, s - 0.1); else if (this.frameAvg < 1 / 58 && s < 1) s = Math.min(1, s + 0.05);
+    if (Math.abs(s - this.dynScale) > 0.01) { this.dynScale = s; this.renderer.setPixelRatio(this.pixelRatio()); this.resize(); }
   }
 
   private buildComposer() {

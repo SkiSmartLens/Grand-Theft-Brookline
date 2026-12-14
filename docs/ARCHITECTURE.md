@@ -7,7 +7,7 @@
   surrounds, sills, lintels, belt courses and storefront frames.
 - `src/world/showcase.ts` – the detail zone (300 m around Coolidge Corner): real business signs, the Coolidge Corner
   Theatre marquee, street trees, lamps, benches, meters, bins, bike racks and hydrants, lights at night.
-- `src/world/hero.ts` – hand-built houses: 20 Intervale Road, 6 Bellingham Drive, 28 Conant Road (walk all round them).
+- `src/world/homes.ts` – hand-built, walk-around house models (`public/world/home-details.json`).
 - `src/render/` – renderer (Three.js, PBR, sun shadows, AgX tone mapping, SSAO, bloom, SMAA), the facade and ground
   shaders, day/night, weather, photo-texture drop-in (`public/textures/`).
 - `src/vehicles/` – Rapier ray-cast vehicle physics, damage, lights; procedural bodies plus downloaded glTF models (`glbCars.ts`).

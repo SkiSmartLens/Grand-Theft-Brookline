@@ -145,7 +145,7 @@ def build(W: World, out: str, log=print):
     manifest = {
         "version": 3, "frame": {"lat0": LAT0, "lon0": LON0, "mPerDegLon": M_PER_DEG_LON, "mPerDegLat": M_PER_DEG_LAT},
         "bounds": W.bounds, "tileSize": TILE, "tiles": manifest_tiles, "far": "far.bin", "terrain": "terrain.bin",
-        "streets": "streets.json", "kinds": styles, "heroSites": W.hero_sites,
+        "streets": "streets.json", "kinds": styles, "homeSites": W.home_sites,
         "detailZones": getattr(W, "detail_zones", []), "pois": W.pois, "credits": W.credits,
         "regions": getattr(W, "regions", []),
         "report": {"buildings": len(W.buildings), "trees": int(len(W.trees)), "lamps": int(len(W.lamps)),
