@@ -1,24 +1,5 @@
-# Grand City Adventures
+# Grand Theft Brookline
 
-GTA
+A 3D open-world game set in a snowy Brookline, Massachusetts, built on the real street map.
 
-This project was built with [Lovable](https://lovable.dev).
-
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/d03b66a3-babd-4374-93bf-43d9bcbe44d3).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
-```
+Open `index.html` through a web server (for example `npx serve .`) to play; it loads the map data from the JSON files beside it.
