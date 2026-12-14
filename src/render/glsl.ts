@@ -47,9 +47,31 @@ if(st<8.5&&wall){
   if(front&&st!=4.&&st!=7.&&st!=6.&&abs(u-L*.5)<.6&&y<2.3){base=mix(vec3(.28,.14,.09),vec3(.13,.22,.33),step(.5,h21(vec2(seed,9.))));if(abs(u-L*.5)>.52||y>2.22)base=vec3(.9);win=0.;pRough=.55;}
   if(st==6.&&front&&abs(u-L*.5)<1.3&&y<2.2){base=vec3(.82,.8,.76)*(fract(y/.4)<.06?.8:1.);pRough=.6;}
   if(win>.9){float r=h21(vec2(cell+seed*37.,fi));vec3 glass=mix(vec3(.025,.03,.038),vec3(.07,.085,.1),r*.6);base=glass;pH=0.;pRough=.05;pMetal=0.;
-    if(win>1.5){float sh=h21(vec2(floor(u/3.2),seed*5.));float shelf=step(.45,fract(u*1.3+sh*3.))*step(.25,y)*step(y,1.9);
-      vec3 warm=mix(vec3(1.,.82,.6),vec3(.9,.95,1.),step(.7,sh));vec3 inside=warm*mix(.05,.11,vnoise(vec2(u*1.5,y*1.5)+sh*9.))*(1.-.6*shelf*step(.5,fract(y*1.6)));
-      base=vec3(.012,.014,.017);pEmis+=inside*(1.+uNight*5.)*smoothstep(2.8,1.6,y);}
+    if(win>1.5){
+      // Shop interior seen through the glass: trace the view ray into a room behind each 3.2 m bay
+      // (back wall, side walls, floor and ceiling) and shade shelves, goods, tiles and ceiling lights.
+      float bay=floor(u/3.2);float sh=h21(vec2(bay,seed*5.));
+      vec3 N3=normalize(vec3(vWN.x,0.,vWN.z));vec2 t2=vec2(-N3.z,N3.x);float al=dot(vWP.xz,t2);
+      float sgn=sign(dFdx(u)*dFdx(al)+dFdy(u)*dFdy(al)+1e-9);
+      vec3 rd=normalize(vWP-cameraPosition);float ra=sgn*dot(rd.xz,t2),ru=rd.y,ri=max(.05,abs(dot(rd,N3)));
+      float D=4.5+2.5*h21(vec2(sh,3.));float gu=fract(u/3.2)*3.2,gy=y-.15,H=2.95;
+      float tx=ra>0.?(3.2-gu)/ra:-gu/min(ra,-1e-4);float ty=ru>0.?(H-gy)/ru:-gy/min(ru,-1e-4);float tz=D/ri;
+      float tt=min(tz,min(tx,ty));vec3 hp=vec3(gu+ra*tt,gy+ru*tt,ri*tt);
+      vec3 wc=mix(vec3(.75,.72,.66),mix(vec3(.55,.62,.6),vec3(.7,.6,.5),step(.5,fract(sh*7.))),step(.35,sh));
+      vec3 rc;
+      if(tt==ty&&ru<0.){vec2 q=hp.xz/(.5+.3*step(.6,sh));float ck=mod(floor(q.x)+floor(q.y),2.);rc=sh<.6?mix(vec3(.62,.6,.57),vec3(.45,.43,.4),ck):vec3(.42,.27,.15)*(.85+.25*h21(floor(q*vec2(1.,4.))));
+        rc*=.6+.4*smoothstep(0.,1.5,min(hp.x,3.2-hp.x));}
+      else if(tt==ty){vec2 q=hp.xz;float pan=step(.25,fract(q.x/1.6))*step(fract(q.x/1.6),.75)*step(.3,fract(q.y/2.))*step(fract(q.y/2.),.7);rc=vec3(.8,.79,.76)+pan*vec3(4.,3.7,3.2);}
+      else{float a=tt==tz?hp.x:hp.z;float hy=hp.y;float row=floor((hy-.25)/.42);float fy2=fract((hy-.25)/.42);
+        bool shelves=hy>.25&&hy<2.15&&sh>.12&&(tt==tz||hp.z>.6);
+        rc=wc*(.85+.15*vnoise(vec2(a,hy)*2.));
+        if(shelves){float slot=floor(a/.16);float pr=h21(vec2(slot+bay*31.,row+seed*17.));
+          vec3 pc=.5+.5*cos(6.28*(pr+vec3(0.,.33,.67)));pc=mix(pc,vec3(.9),.25);
+          float ph=.18+.18*fract(pr*9.);if(fy2<.08)rc=vec3(.3,.29,.28);else if(fy2<.08+ph/.42*.9&&pr>.18)rc=pc*(.75+.25*step(.12,fract(a/.16)));}
+        if(tt==tz&&hy<1.&&abs(hp.x-1.6)<1.1&&sh>.55&&sh<.8)rc=vec3(.25,.18,.12);}
+      rc*=mix(1.,.6,clamp(tt/(D*1.6),0.,1.));
+      vec3 lamp=mix(vec3(1.,.86,.68),vec3(.92,.96,1.),step(.7,sh));
+      base=vec3(.012,.014,.017);pEmis+=rc*lamp*(.16+uNight*.55)*smoothstep(2.8,2.55,y);}
     float r2=h21(vec2(cell*1.7+seed*13.,fi*3.1+2.));
     if(win<1.5){
       if(r2<.3){float lv=.25+r2*1.6;if(wv>1.-lv){base=vec3(.55,.53,.48)*(.8+.2*step(.45,fract(wv*18.)));pRough=.75;pMetal=0.;}}
