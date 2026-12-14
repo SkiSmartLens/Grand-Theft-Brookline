@@ -91,6 +91,16 @@ export class Demolition {
     this.hurt(b, dmg * 0.15 * low, p);
   }
 
+  /** a vehicle slamming into the building that owns `collider` at `p`: dv is the sudden change of speed (m/s) */
+  ram(collider: { handle: number }, p: THREE.Vector3, dv: number, mass: number) {
+    for (const t of this.streamer.tiles.values()) {
+      if (!t.bCols) continue;
+      for (const [k, cs] of t.bCols) if (cs.some((c) => c.handle === collider.handle)) {
+        const b = this.bld(t, k); if (b) this.hurt(b, Math.max(0, dv - 7) * 15 * Math.min(6, mass / 1500), p); return;
+      }
+    }
+  }
+
   private hurt(b: Bld, amount: number, at: THREE.Vector3) {
     if (this.down.has(b.id) || amount <= 0) return;
     const max = this.maxHp(b); const hp = (this.hp.get(b.id) ?? max) - amount; this.hp.set(b.id, hp);

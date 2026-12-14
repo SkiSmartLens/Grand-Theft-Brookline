@@ -285,6 +285,7 @@ export class Game {
     }
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
+  private prevCarVel = new THREE.Vector3();
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -359,8 +360,8 @@ export class Game {
     // ---- car state, crashes, stunts
     if (this.car) {
       const lv = this.car.body.linvel(); const v = new THREE.Vector3(lv.x, lv.y, lv.z);
-      const dv = v.distanceTo(this.lastVel); this.lastVel.copy(v);
-      if (dv > 7 && !this.waitGround) { this.car.damage((dv - 7) * 3.2); this.audio.crash(dv); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
+      const dv = v.distanceTo(this.lastVel); this.prevCarVel.copy(this.lastVel); this.lastVel.copy(v);
+      if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.audio.crash(dv); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
       let air = true; for (let i = 0; i < 4; i++) if (this.car.ctrl.wheelIsInContact(i)) air = false;
       if (air) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
       this.audio.engine(true, this.car.rpm, drive.throttle);
