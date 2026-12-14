@@ -1,6 +1,7 @@
 // The in-game shop, opened with I. The game keeps running behind it.
 import { CATEGORIES, ITEMS, Item, ITEM, WEAPONS, Category, levelForXp } from '../../shared/catalog';
 import { ProfileStore } from './profile';
+import { WeaponPreview } from './preview';
 
 const ICON: Record<Category, string> = { weapons: '🔫', ammo: '🎯', vehicles: '🚗', upgrades: '🔧', paint: '🎨', clothing: '👕', cosmetics: '🧢', progression: '🏠' };
 const money = (n: number) => '$' + n.toLocaleString('en-US');
@@ -8,6 +9,7 @@ const money = (n: number) => '$' + n.toLocaleString('en-US');
 export interface ShopHooks { spawnVehicle(model: string): void; selectWeapon(id: string): void; consume(id: string): void; click(): void; cash(): void; denied(): void }
 
 export class Shop {
+  private pv = new WeaponPreview();
   el: HTMLElement; open = false; cat: Category = 'weapons'; private sel: string | null = null; private msgT = 0;
   constructor(public store: ProfileStore, public hooks: ShopHooks) {
     this.el = document.createElement('div'); this.el.id = 'shop'; this.el.className = 'hidden';
@@ -20,7 +22,8 @@ export class Shop {
     store.on(() => this.open && this.render());
     addEventListener('keydown', (e) => { if (!this.open) return; if (e.code === 'Escape') { this.toggle(false); e.preventDefault(); } if (e.code.startsWith('Digit')) { const i = +e.code.slice(5) - 1; const c = CATEGORIES[i]; if (c) { this.cat = c.id; this.sel = null; this.render(); } } });
   }
-  toggle(v = !this.open) { this.open = v; this.el.classList.toggle('hidden', !v); if (v) { document.exitPointerLock?.(); this.render(); } }
+  toggle(v = !this.open) { this.open = v; this.el.classList.toggle('hidden', !v); if (v) { document.exitPointerLock?.(); this.render(); } else this.pv.stop(); }
+  private pic(it: Item) { const w = it.data?.weapon as string | undefined; return w ? this.pv.still(w) : null; }
 
   private status(it: Item) {
     const p = this.store.profile; const lvl = levelForXp(p.xp);
@@ -42,7 +45,8 @@ export class Shop {
     for (const it of ITEMS.filter((i) => i.cat === this.cat)) {
       const s = this.status(it); const slot = this.equippedSlot(it); const eq = slot && p.equip[slot] === it.id;
       const c = document.createElement('button'); c.className = 'shop-card' + (this.sel === it.id ? ' sel' : '') + (s.locked ? ' locked' : '') + (s.owned ? ' owned' : '');
-      c.innerHTML = `<div class="sc-ic">${ICON[it.cat]}</div><div class="sc-n">${it.name}</div><div class="sc-p">${s.owned ? (eq ? 'Equipped' : 'Owned') : s.locked ? 'Level ' + it.level : money(it.price)}</div>${it.stack ? `<div class="sc-c">have ${s.count}</div>` : ''}`;
+      const img = this.pic(it);
+      c.innerHTML = `<div class="sc-ic${img ? ' pic' : ''}">${img ? `<img src="${img}" alt="">` : ICON[it.cat]}</div><div class="sc-n">${it.name}</div><div class="sc-p">${s.owned ? (eq ? 'Equipped' : 'Owned') : s.locked ? 'Level ' + it.level : money(it.price)}</div>${it.stack ? `<div class="sc-c">have ${s.count}</div>` : ''}`;
       c.onclick = () => { this.sel = it.id; this.hooks.click(); this.render(); };
       c.ondblclick = () => this.primary(it);
       grid.appendChild(c);
@@ -61,7 +65,9 @@ export class Shop {
     else if (it.cat === 'weapons') btn = `<button class="use">Hold it</button>`;
     else if (slot) btn = `<button class="use">${eq ? 'Take off' : 'Equip'}</button>`;
     else btn = `<button disabled>Owned</button>`;
-    det.innerHTML = `<div class="sd-ic">${ICON[it.cat]}</div><h3>${it.name}</h3><p>${it.desc}</p>${stats}<div class="sd-act">${btn}</div>`;
+    const wid = it.data?.weapon as string | undefined; const has3d = !!(wid && this.pic(it));
+    det.innerHTML = `${has3d ? '<canvas class="sd-view" width="480" height="300"></canvas>' : `<div class="sd-ic">${ICON[it.cat]}</div>`}<h3>${it.name}</h3><p>${it.desc}</p>${stats}<div class="sd-act">${btn}</div>`;
+    const cv = det.querySelector('.sd-view') as HTMLCanvasElement | null; if (cv && wid) this.pv.start(wid, cv); else this.pv.stop();
     det.querySelector('.buy')?.addEventListener('click', () => this.buy(it));
     det.querySelector('.use')?.addEventListener('click', () => this.use(it));
   }

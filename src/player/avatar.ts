@@ -17,7 +17,9 @@ export class Avatar {
   handR = new THREE.Group();
   mats: Record<string, THREE.MeshStandardMaterial> = {};
   private extras = new THREE.Group();
-  private phase = 0; private weaponMesh: THREE.Object3D | null = null;
+  private phase = 0; weaponMesh: THREE.Object3D | null = null; private spinV = 0;
+  /** spin the minigun's barrels up while firing */
+  spin(firing: boolean, dt: number) { const s = this.weaponMesh?.getObjectByName('spin'); if (!s) return; this.spinV += ((firing ? 40 : 0) - this.spinV) * Math.min(1, dt * 3); s.rotation.z += this.spinV * dt; }
   look: PlayerLook = {};
   nameTag?: THREE.Sprite;
 

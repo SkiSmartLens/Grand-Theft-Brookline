@@ -2,36 +2,22 @@
 import * as THREE from 'three';
 import { WEAPONS, WeaponDef } from '../../shared/catalog';
 import { Physics, RAPIER, G, groups } from '../physics/physics';
+import { WEAPON_MODELS } from './models';
 
 const M = (c: number, metal = 0.6, r = 0.4) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: r });
-const GUN = M(0x1b1c1f, 0.7, 0.35), WOOD = M(0x5a3a22, 0, 0.7), OLIVE = M(0x4a5236, 0.2, 0.6);
-const box = (sx: number, sy: number, sz: number, x: number, y: number, z: number, m: THREE.Material) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); o.position.set(x, y, z); o.castShadow = true; return o; };
-const tube = (r: number, l: number, x: number, y: number, z: number, m: THREE.Material) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 10).rotateX(Math.PI / 2), m); o.position.set(x, y, z); o.castShadow = true; return o; };
 
 /** weapon model held in the right hand: barrel along +z of the hand after the hand's -90° pitch */
 export function weaponModel(id: string): THREE.Object3D | null {
-  const g = new THREE.Group(); const add = (...o: THREE.Object3D[]) => o.forEach((k) => g.add(k));
-  switch (id) {
-    case 'bat': add(tube(0.03, 0.85, 0, 0, 0.35, WOOD)); break;
-    case 'pistol': add(box(0.035, 0.1, 0.06, 0, -0.03, 0, GUN), box(0.035, 0.04, 0.2, 0, 0.03, 0.06, GUN)); break;
-    case 'deagle': add(box(0.04, 0.11, 0.07, 0, -0.03, 0, WOOD), tube(0.022, 0.24, 0, 0.035, 0.1, GUN), tube(0.03, 0.06, 0, 0.03, 0.0, GUN)); break;
-    case 'smg': add(box(0.05, 0.12, 0.32, 0, 0.03, 0.08, GUN), box(0.03, 0.18, 0.04, 0, -0.08, 0.14, GUN), tube(0.015, 0.1, 0, 0.05, 0.28, GUN)); break;
-    case 'shotgun': add(box(0.05, 0.08, 0.42, 0, 0.03, 0.12, GUN), tube(0.02, 0.5, 0, 0.06, 0.45, GUN), box(0.045, 0.05, 0.2, 0, 0.0, 0.42, WOOD), box(0.04, 0.12, 0.25, 0, -0.02, -0.18, WOOD)); break;
-    case 'auto_shotgun': add(box(0.06, 0.1, 0.5, 0, 0.03, 0.12, GUN), tube(0.022, 0.4, 0, 0.06, 0.5, GUN), tube(0.08, 0.06, 0, -0.07, 0.15, GUN), box(0.04, 0.12, 0.22, 0, -0.02, -0.2, GUN)); break;
-    case 'rifle': add(box(0.05, 0.09, 0.55, 0, 0.03, 0.12, OLIVE), tube(0.014, 0.3, 0, 0.05, 0.52, GUN), box(0.03, 0.18, 0.05, 0, -0.08, 0.18, GUN), box(0.04, 0.11, 0.22, 0, 0, -0.22, OLIVE), box(0.02, 0.04, 0.1, 0, 0.1, 0.12, GUN)); break;
-    case 'sniper': add(box(0.05, 0.09, 0.7, 0, 0.03, 0.15, OLIVE), tube(0.014, 0.55, 0, 0.05, 0.75, GUN), tube(0.03, 0.3, 0, 0.13, 0.15, GUN), box(0.04, 0.13, 0.26, 0, 0, -0.27, OLIVE)); break;
-    case 'rpg': add(tube(0.055, 1.05, 0, 0.08, 0.2, OLIVE), new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.22, 10).rotateX(Math.PI / 2), M(0x5a6044, 0.2)).translateZ(0.82).translateY(0.08), box(0.03, 0.15, 0.05, 0, -0.06, 0.15, GUN)); break;
-    default: return null;
-  }
-  g.rotation.x = -Math.PI / 2; // hand points down the arm; turn the barrel forward
-  return g;
+  const m = WEAPON_MODELS[id]?.(); if (!m) return null;
+  const g = new THREE.Group(); m.position.y = 0.045; g.add(m);
+  g.rotation.x = -Math.PI / 2; return g;
 }
 
 export interface Hit { kind: 'world' | 'vehicle' | 'player' | 'none'; id?: string; point: THREE.Vector3; normal: THREE.Vector3; }
 export interface Targets { vehicleOf(c: RAPIER.Collider): string | null; playerOf(c: RAPIER.Collider): string | null }
 
 interface Fx { obj: THREE.Object3D; t: number; life: number; update?: (k: number, dt: number) => void }
-interface Rocket { mesh: THREE.Object3D; pos: THREE.Vector3; vel: THREE.Vector3; t: number; owner: string; local: boolean }
+interface Rocket { mesh: THREE.Object3D; pos: THREE.Vector3; vel: THREE.Vector3; t: number; owner: string; local: boolean; w: string }
 
 export class Weapons {
   group = new THREE.Group();
@@ -87,12 +73,19 @@ export class Weapons {
     }
   }
 
-  launchRocket(origin: THREE.Vector3, dir: THREE.Vector3, owner: string, local: boolean) {
-    const m = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 8).rotateX(Math.PI / 2), M(0x4a5236)); m.add(body);
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.5, 8).rotateX(-Math.PI / 2), this.fireMat); flame.position.z = -0.5; m.add(flame);
+  launchRocket(origin: THREE.Vector3, dir: THREE.Vector3, owner: string, local: boolean, w = 'rpg') {
+    const m = new THREE.Group(); const gren = WEAPONS[w]?.projectile === 'grenade';
+    if (gren) {
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.09, 12).rotateX(Math.PI / 2), M(0x4b5236, 0.3, 0.5)); m.add(body);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), M(0xc9a24a, 1, 0.3)); tip.position.z = 0.045; m.add(tip);
+    } else {
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.55, 16).rotateX(Math.PI / 2), M(0x5b6248, 0.3, 0.45)); m.add(body);
+      const war = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.22, 16).rotateX(Math.PI / 2), M(0x5b6248, 0.3, 0.45)); war.position.z = 0.38; m.add(war);
+      for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.07, 0.08), M(0x333333, 0.6, 0.4)); f.rotation.z = (i * Math.PI) / 2; f.position.z = -0.26; m.add(f); }
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.5, 10).rotateX(-Math.PI / 2), this.fireMat); flame.position.z = -0.55; m.add(flame);
+    }
     m.position.copy(origin); m.lookAt(origin.clone().add(dir)); this.group.add(m);
-    this.rockets.push({ mesh: m, pos: origin.clone(), vel: dir.clone().multiplyScalar(70), t: 0, owner, local });
+    this.rockets.push({ mesh: m, pos: origin.clone(), vel: dir.clone().multiplyScalar(gren ? 38 : 70), t: 0, owner, local, w });
   }
 
   explode(at: THREE.Vector3, size = 1) {
@@ -127,14 +120,15 @@ export class Weapons {
       const r = this.rockets[i]; r.t += dt;
       const step = r.vel.clone().multiplyScalar(dt); const len = step.length();
       const hit = this.phys.ray(r.pos, step.clone().normalize(), len, groups(G.WORLD | G.VEH | G.PLAYER | G.PED | G.PROP, 0xffff), r.local ? exclude : null);
-      if (Math.random() < 0.6) this.puff(r.pos.clone(), 0.18, 1.6, 0xb0b0b0);
+      const gren = WEAPONS[r.w]?.projectile === 'grenade';
+      if (Math.random() < (gren ? 0.25 : 0.6)) this.puff(r.pos.clone(), gren ? 0.08 : 0.18, gren ? 0.8 : 1.6, 0xb0b0b0);
       if (hit || r.t > 6) {
         const at = hit ? new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z) : r.pos.clone();
         this.group.remove(r.mesh); this.rockets.splice(i, 1);
-        this.explode(at, 1); this.onExplode?.(at, r.owner, r.local, 'rpg');
+        this.explode(at, gren ? 0.8 : 1); this.onExplode?.(at, r.owner, r.local, r.w);
         continue;
       }
-      r.pos.add(step); r.vel.y -= 1.2 * dt; r.mesh.position.copy(r.pos); r.mesh.lookAt(r.pos.clone().add(r.vel));
+      r.pos.add(step); r.vel.y -= (gren ? 9.8 : 1.2) * dt; r.mesh.position.copy(r.pos); r.mesh.lookAt(r.pos.clone().add(r.vel));
     }
   }
 }

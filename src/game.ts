@@ -339,6 +339,7 @@ export class Game {
       const want = def.auto ? I.mouse.left : I.mouse.leftPressed;
       if (want && this.fireT <= 0 && this.reloadT <= 0) this.shoot(def);
     }
+    P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
 
     // ---- world
@@ -440,8 +441,9 @@ export class Game {
     const spread = (this.aiming ? 0.5 : 1.2) * (moving ? 1.6 : 1) * (P.crouch ? 0.7 : 1);
     this.audio.shot(d.sound);
     if (d.slot === 0) P.punchT = 0.3;
-    if (d.projectile === 'rocket') {
-      this.weapons.launchRocket(muzzle, aimDir, this.net.you || 'me', true);
+    if (d.projectile) {
+      const lob = d.projectile === 'grenade' ? aimDir.clone().add(new THREE.Vector3(0, 0.12, 0)).normalize() : aimDir;
+      this.weapons.launchRocket(muzzle, lob, this.net.you || 'me', true, d.id);
       this.net.send({ t: 'shot', w: d.id, o: v3(muzzle), d: v3(aimDir) });
     } else {
       const hits: Hit[] = this.weapons.fire(d, muzzle, aimDir, P.body, spread);
@@ -647,7 +649,7 @@ export class Game {
       case 'shot': {
         if (m.by === this.net.you) break; const d = WEAPONS[m.w]; if (!d) break;
         const o = new THREE.Vector3(...m.o), dir = new THREE.Vector3(...m.d);
-        if (d.projectile === 'rocket') this.weapons.launchRocket(o, dir, m.by, false);
+        if (d.projectile) this.weapons.launchRocket(o, d.projectile === 'grenade' ? dir.clone().add(new THREE.Vector3(0, 0.12, 0)).normalize() : dir, m.by, false, d.id);
         else { const hits = this.weapons.fire(d, o, dir, this.remotes.get(m.by)?.body ?? null, 1); this.weapons.shotFx(d, o, hits); }
         this.audio.shot(d.sound, o.distanceTo(this.gfx.camera.position)); break;
       }

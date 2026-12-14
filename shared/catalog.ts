@@ -32,7 +32,7 @@ export const CATEGORIES: { id: Category; label: string }[] = [
 export interface WeaponDef {
   id: string; name: string; slot: number; ammo: string; mag: number;
   /** seconds between shots */ rof: number; dmg: number; pellets: number; spread: number;
-  range: number; reload: number; auto: boolean; scope?: number; projectile?: 'rocket';
+  range: number; reload: number; auto: boolean; scope?: number; projectile?: 'rocket' | 'grenade';
   splash?: number; recoil: number; sound: 'pistol' | 'smg' | 'shotgun' | 'rifle' | 'sniper' | 'rpg' | 'melee';
 }
 
@@ -46,6 +46,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
   auto_shotgun: { id: 'auto_shotgun', name: 'Auto shotgun', slot: 3, ammo: 'ammo_shells', mag: 12, rof: .28, dmg: 12, pellets: 8, spread: .085, range: 35, reload: 3.0, auto: true, recoil: .07, sound: 'shotgun' },
   rifle:   { id: 'rifle', name: 'Assault rifle', slot: 4, ammo: 'ammo_rifle', mag: 30, rof: .1, dmg: 28, pellets: 1, spread: .018, range: 220, reload: 2.2, auto: true, recoil: .016, sound: 'rifle' },
   sniper:  { id: 'sniper', name: 'Sniper rifle', slot: 5, ammo: 'ammo_sniper', mag: 5, rof: 1.3, dmg: 140, pellets: 1, spread: .0008, range: 700, reload: 3.0, auto: false, scope: 6, recoil: .12, sound: 'sniper' },
+  minigun: { id: 'minigun', name: 'Minigun', slot: 4, ammo: 'ammo_rifle', mag: 200, rof: .035, dmg: 22, pellets: 1, spread: .03, range: 200, reload: 4.2, auto: true, recoil: .006, sound: 'smg' },
+  grenade_launcher: { id: 'grenade_launcher', name: 'Grenade launcher', slot: 6, ammo: 'ammo_grenade', mag: 6, rof: .55, dmg: 170, pellets: 1, spread: .006, range: 200, reload: 3.6, auto: false, projectile: 'grenade', splash: 7, recoil: .1, sound: 'rpg' },
   rpg:     { id: 'rpg', name: 'RPG launcher', slot: 6, ammo: 'ammo_rocket', mag: 1, rof: 1.2, dmg: 220, pellets: 1, spread: .004, range: 400, reload: 2.8, auto: false, projectile: 'rocket', splash: 9, recoil: .15, sound: 'rpg' },
 };
 
@@ -59,13 +61,16 @@ export const ITEMS: Item[] = [
   { id: 'w_auto_shotgun', name: 'Auto shotgun', cat: 'weapons', price: 6500, desc: 'Drum-fed, fully automatic.', level: 6, data: { weapon: 'auto_shotgun' } },
   { id: 'w_rifle', name: 'Assault rifle', cat: 'weapons', price: 5200, desc: 'Accurate to 200 m on full auto.', level: 4, data: { weapon: 'rifle' } },
   { id: 'w_sniper', name: 'Sniper rifle', cat: 'weapons', price: 9500, desc: '6x scope. Hold right mouse to aim.', level: 5, data: { weapon: 'sniper' } },
+  { id: 'w_minigun', name: 'Minigun', cat: 'weapons', price: 42000, desc: 'Six spinning barrels, 200-round belt. Chews through walls.', level: 10, data: { weapon: 'minigun' } },
+  { id: 'w_grenade_launcher', name: 'Grenade launcher', cat: 'weapons', price: 22000, desc: 'Six-shot revolver launcher. Lobs grenades in an arc.', level: 9, data: { weapon: 'grenade_launcher' } },
   { id: 'w_rpg', name: 'RPG launcher', cat: 'weapons', price: 18000, desc: 'Flips cars. Levels mailboxes.', level: 8, data: { weapon: 'rpg' } },
   // ------------------------------------------------------------ ammo
   { id: 'ammo_9mm', name: '9 mm rounds x60', cat: 'ammo', price: 90, stack: 60, desc: 'Pistol and SMG.' },
   { id: 'ammo_magnum', name: '.44 magnum x18', cat: 'ammo', price: 140, stack: 18, desc: 'Heavy revolver.' },
   { id: 'ammo_shells', name: '12-gauge shells x24', cat: 'ammo', price: 160, stack: 24, desc: 'Both shotguns.' },
-  { id: 'ammo_rifle', name: '5.56 rounds x90', cat: 'ammo', price: 220, stack: 90, desc: 'Assault rifle.' },
+  { id: 'ammo_rifle', name: '5.56 rounds x90', cat: 'ammo', price: 220, stack: 90, desc: 'Assault rifle. Also feeds the minigun.' },
   { id: 'ammo_sniper', name: '.308 rounds x10', cat: 'ammo', price: 260, stack: 10, desc: 'Sniper rifle.' },
+  { id: 'ammo_grenade', name: '40 mm grenades x6', cat: 'ammo', price: 800, stack: 6, desc: 'Grenade launcher.' },
   { id: 'ammo_rocket', name: 'Rockets x3', cat: 'ammo', price: 900, stack: 3, desc: 'RPG launcher.' },
   { id: 'armor', name: 'Body armor', cat: 'ammo', price: 500, stack: 1, desc: 'Refills armor to 100.' },
   { id: 'medkit', name: 'First aid kit', cat: 'ammo', price: 250, stack: 1, desc: 'Refills health to 100.' },
