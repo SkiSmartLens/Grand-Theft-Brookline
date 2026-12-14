@@ -1,7 +1,7 @@
 // The game: wires the renderer, streamed world, physics, player, cars, weapons, shop, HUD and
 // multiplayer together and runs the frame loop.
 import * as THREE from 'three';
-import { inPoly } from './core/math';
+import { inPoly, clamp } from './core/math';
 import { loadTextures, type Slot } from './render/textures';
 import { Gfx, Weather } from './render/renderer';
 import { U } from './render/materials';
@@ -88,7 +88,10 @@ export class Game {
       vehicleOf: (c) => this.colliderToVehicle.get(c.handle) ?? null,
       playerOf: (c) => this.colliderToRemote.get(c.handle) ?? null,
     });
-    this.weapons.onExplode = (at, owner, local, w) => this.explosion(at, WEAPONS[w]?.splash ?? 8, WEAPONS[w]?.dmg ?? 200, local);
+    this.weapons.onExplode = (at, owner, local, w) => {
+      if (w === 'tank') { this.explosion(at, 11, 950, local); if (local) this.net.send({ t: 'boom', at: v3(at), w: 'tank' }); return; }
+      this.explosion(at, WEAPONS[w]?.splash ?? 8, WEAPONS[w]?.dmg ?? 200, local);
+    };
     this.gfx.scene.add(this.weapons.group);
     // buildings can be shot and blown up until they collapse
     this.demo = new Demolition(this.streamer, this.phys, this.gfx.scene);
@@ -387,6 +390,7 @@ export class Game {
       const want = def.auto ? I.mouse.left : I.mouse.leftPressed;
       if (want && this.fireT <= 0 && this.reloadT <= 0) this.shoot(def);
     }
+    if (this.car?.tank && !this.car.dead) this.tankGun(dt, I.enabled && I.locked && I.mouse.leftPressed);
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt);
@@ -427,7 +431,7 @@ export class Game {
     const P = this.player; const p = this.store.profile; const def = WEAPONS[this.weapon];
     const reserve = def.ammo ? this.store.count(def.ammo) : 0;
     const ammo = def.ammo ? (this.reloadT > 0 ? 'reloading…' : `${this.mag[this.weapon] ?? 0} / ${reserve}`) : '';
-    this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
+    this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.tank ? (this.car.gunCool > 0 ? 'main gun loading' : 'main gun ready (click)') : this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
       loc: this.locationName(focus), clock: this.gfx.clock(), speed: this.car ? this.car.speed() : null, nitro: this.car && this.car.mods.nitro ? this.car.nitroFuel : null, aiming: this.aiming, scoped: this.scoped, fps: this.settings.showFps ? this.fps : undefined });
     const blips: Blip[] = [];
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
@@ -509,6 +513,30 @@ export class Game {
       else this.net.send({ t: 'shot', w: d.id, o: v3(muzzle), d: v3(aimDir), at: first ? v3(first.point) : undefined });
     }
     this.cam.pitch -= d.recoil * (this.aiming ? 0.6 : 1);
+  }
+
+  /** tank: the turret and gun follow where the camera looks; a click fires the main gun */
+  private tankAim = new THREE.Vector3();
+  tankGun(dt: number, fire: boolean) {
+    const v = this.car!, rig = v.tank!; const cam = this.gfx.camera;
+    const dir = cam.getWorldDirection(new THREE.Vector3()); dir.y += 0.13; dir.normalize(); // the chase camera looks down at the hull: aim a little above that
+    const hit = this.phys.ray(cam.position, dir, 800, groups(G.WORLD | G.VEH | G.PED | G.PROP, 0xffff), v.body);
+    this.tankAim.copy(cam.position).addScaledVector(dir, hit ? hit.t : 800);
+    // aim point in the turret's frame
+    const loc = rig.turret.parent!.worldToLocal(this.tankAim.clone()).sub(rig.turret.position);
+    const yaw = Math.atan2(-loc.z, loc.x); let d = yaw - rig.turret.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
+    rig.turret.rotation.y += clamp(d, -dt * 0.9, dt * 0.9);
+    const pitch = clamp(Math.atan2(loc.y - rig.gun.position.y, Math.hypot(loc.x, loc.z)), -0.12, 0.35);
+    rig.gun.rotation.z += clamp(pitch - rig.gun.rotation.z, -dt * 0.6, dt * 0.6);
+    v.gunCool = Math.max(0, v.gunCool - dt);
+    if (fire && v.gunCool <= 0) {
+      v.gunCool = 3.2;
+      const mz = rig.muzzle(new THREE.Vector3()); const sd = new THREE.Vector3(1, 0, 0).applyQuaternion(rig.barrel.getWorldQuaternion(new THREE.Quaternion())).normalize();
+      this.weapons.launchRocket(mz.clone().addScaledVector(sd, 0.4), sd, this.net.you || 'me', true, 'tank');
+      this.weapons.explode(mz, 0.3); for (let i = 0; i < 6; i++) this.weapons.puff(mz.clone().addScaledVector(sd, i * 0.4), 0.6, 2.5, 0x8a8a80);
+      rig.barrel.position.x = -0.45; this.shakeT = Math.max(this.shakeT, 1.2); this.audio.boom(4);
+      const m = v.body.mass(); v.body.applyImpulseAtPoint({ x: -sd.x * m * 0.35, y: 0, z: -sd.z * m * 0.35 }, mz, true);
+    }
   }
 
   /** splash damage and impulses from an explosion at `at` */
@@ -604,7 +632,7 @@ export class Game {
     if (this.delivered) { const old = this.vehicles.get(this.delivered); if (old && old !== this.car) this.removeVehicle(old); }
     const s = this.nearestStreet(P.pos.x, P.pos.z, 80);
     let x = P.pos.x + Math.sin(P.yaw) * 5, z = P.pos.z + Math.cos(P.yaw) * 5, rot = P.yaw - Math.PI / 2;
-    if (s) { const w = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2 - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
+    if (s) { const hw = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2; const w = model === 'tank' ? hw * 0.3 : hw - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
     const mods = this.store.carMods();
     const v = new Vehicle(this.phys, typeIndex(model), x, this.groundY(x, z) + 0.3, z, rot, { id: this.newVid(), mods });
     this.addVehicle(v); this.delivered = v.id;
@@ -757,7 +785,7 @@ export class Game {
   }
 }
 
-const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', sports: 'Sports coupe', muscle: 'Muscle car' };
+const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', sports: 'Sports coupe', muscle: 'Muscle car', tank: 'Tank' };
 function carLabel(id: string) { return LABELS[id] ?? id; }
 function v3(v: THREE.Vector3): [number, number, number] { return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; }
 function lerpAngle(a: number, b: number, k: number) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return a + d * k; }

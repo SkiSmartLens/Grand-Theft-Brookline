@@ -5,12 +5,18 @@ import { RAPIER, Physics, G, groups } from '../physics/physics';
 import { CAR_TYPES, CarType, buildCarModel, wheelGeo, paintMaterial, glassMat, trimMat, interiorMat, headMat, tailMat, CarModel } from './carModels';
 import { clamp } from '../core/math';
 import { glbCar } from './glbCars';
+import { buildTank, tankPaint, TankRig } from './tank';
 
 export interface CarMods { engine: number; turbo: boolean; brakes: boolean; tires: boolean; suspension: boolean; armor: boolean; nitro: boolean; paint?: string; rims?: boolean; tint?: boolean; matte?: boolean }
 export const NO_MODS: CarMods = { engine: 0, turbo: false, brakes: false, tires: false, suspension: false, armor: false, nitro: false };
 
 const models = new Map<number, CarModel>();
-function modelFor(t: number) { let m = models.get(t); if (!m) { m = buildCarModel(CAR_TYPES[t]); models.set(t, m); } return m; }
+function modelFor(t: number) {
+  let m = models.get(t); if (m) return m; const T = CAR_TYPES[t];
+  if (T.shape === 'tank') { m = buildCarModel({ ...T, shape: 'suv' }); m.type = T; m.seat = new THREE.Vector3(1.9, 1.25, 0); } // driver's hatch view
+  else m = buildCarModel(T);
+  models.set(t, m); return m;
+}
 const wheelCache = new Map<string, THREE.BufferGeometry>();
 function wheel(wr: number, chrome: boolean) { const k = wr + ':' + chrome; let g = wheelCache.get(k); if (!g) { g = wheelGeo(wr, chrome); wheelCache.set(k, g); } return g; }
 const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.5 });
@@ -27,6 +33,7 @@ export class Vehicle {
   id: string; color: string; mods: CarMods;
   private conn: number[][]; private wr = 0.35; private glb = false; private rest = 0.3; private yOff = 0;
   private prev = { p: new THREE.Vector3(), q: new THREE.Quaternion() }; private cur = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  tank?: TankRig; gunCool = 0;
   smokeT = 0; lastImpact = 0; onDamage?: (amount: number) => void;
   netTarget: { p: THREE.Vector3; q: THREE.Quaternion; v: THREE.Vector3; t: number } | null = null;
 
@@ -39,7 +46,14 @@ export class Vehicle {
     this.paint = paintMaterial(M.seams, M.belt, M.hl);
     this.applyPaint();
     const glb = glbCar(T.id);
-    if (glb) {
+    if (T.shape === 'tank') {
+      this.paint = tankPaint(); this.applyPaint();
+      const rig = buildTank(this.paint); this.tank = rig; this.chassis.add(rig.root);
+      this.head = rig.head; this.tail = rig.tail;
+      this.glassMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); this.glassMesh.visible = false;
+      this.conn = [[2.35, 1.45], [2.35, -1.45], [-2.35, 1.45], [-2.35, -1.45]]; this.wr = 0.45;
+      for (let i = 0; i < 4; i++) { const o = new THREE.Object3D(); this.chassis.add(o); this.wheels.push(o); }
+    } else if (glb) {
       // ready-made model: clone it, give this car its own paint, glass and light materials
       const car = glb.template.clone(true); let glass: THREE.Mesh | null = null, head: THREE.Mesh | null = null, tail: THREE.Mesh | null = null;
       const gm = new THREE.MeshPhysicalMaterial({ color: 0x1a1f24, roughness: 0.02, metalness: 0.1, transparent: true, opacity: this.mods.tint ? 0.9 : 0.5, envMapIntensity: 1.8, depthWrite: false });
@@ -72,7 +86,7 @@ export class Vehicle {
     this.group.add(this.chassis); this.group.name = 'car ' + T.id;
 
     // ---- physics
-    if (!glb) this.wr = M.wr;
+    if (!glb && !this.tank) this.wr = M.wr;
     const mass = T.mass * (this.mods.armor ? 1.12 : 1);
     const bd = (this.remote ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.dynamic()).setTranslation(x, y + 0.9, z).setRotation({ x: 0, y: Math.sin(rot / 2), z: 0, w: Math.cos(rot / 2) })
       .setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.6)
@@ -124,12 +138,17 @@ export class Vehicle {
     const brakeF = brake * mass * (this.mods.brakes ? 0.058 : 0.045);
     const driven = T.drive === 'fwd' ? [0, 1] : T.drive === 'rwd' ? [2, 3] : [0, 1, 2, 3];
     for (let i = 0; i < 4; i++) {
-      this.ctrl.setWheelSteering(i, i < 2 ? this.steer : 0);
+      this.ctrl.setWheelSteering(i, i < 2 ? this.steer : this.tank ? -this.steer : 0);
       this.ctrl.setWheelEngineForce(i, driven.includes(i) ? force / driven.length : 0);
       const hb = inp.handbrake && i >= 2;
       this.ctrl.setWheelBrake(i, hb ? mass * 0.08 : brakeF);
       const grip = (T.grip / 7) * (this.mods.tires ? 1.18 : 1);
       this.ctrl.setWheelSideFrictionStiffness(i, (hb ? 0.45 : 1.35) * grip);
+    }
+    if (this.tank && !this.dead) {
+      // tracks can pivot on the spot: turn the hull directly when slow
+      const av = this.body.angvel(); const want = (this.steer / 0.62) * 0.75 * (v < -0.5 ? -1 : 1); const k = clamp(1 - Math.abs(v) / 14, 0.4, 1);
+      if (k > 0 && Math.abs(inp.steer) > 0.01) this.body.setAngvel({ x: av.x, y: av.y + (want - av.y) * k * Math.min(1, h * 6), z: av.z }, true);
     }
     // downforce and anti-flip help at speed
     const lv = this.body.linvel();
@@ -170,6 +189,11 @@ export class Vehicle {
       w.rotation.set(0, i < 2 ? (this.remote ? 0 : this.ctrl.wheelSteering(i) ?? 0) : 0, 0, 'YXZ');
       const spin = this.remote ? 0 : -(this.ctrl.wheelRotation(i) ?? 0);
       w.rotateZ(this.glb || this.conn[i][1] >= 0 ? spin : -spin);
+    }
+    if (this.tank) {
+      this.tank.update(this.remote ? 0 : this.speed() * dt, this.steer / 0.62);
+      // keep the tracks on the road: follow the real suspension, not the resting guess
+      if (!this.remote) { let sl = 0; for (let i = 0; i < n; i++) sl += this.ctrl.wheelSuspensionLength(i) ?? this.rest; this.chassis.position.y = 0.55 - sl / n - this.wr; }
     }
     (this.head.material as THREE.MeshStandardMaterial).emissiveIntensity = this.lightsOn || night > 0.4 ? 6 : 0;
     (this.tail.material as THREE.MeshStandardMaterial).emissiveIntensity = this.braking ? 5 : night > 0.4 ? 1.5 : 0.3;

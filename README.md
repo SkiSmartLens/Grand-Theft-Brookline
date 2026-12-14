@@ -10,6 +10,8 @@ Open the site and pick a version on the start screen:
   high-detail zone around the start at Coolidge Corner with the real shops' names. Buildings take damage, and
   a building whose base is hit hard enough (RPG, grenades, tank shells, sustained fire) collapses into rubble (ramming one hard enough, above all in the tank, does it too);
   in multiplayer everyone in the session sees it fall.
+- **Tank** – buy the main battle tank in the shop (Vehicles), call it with V and get in with F. It drives on animated
+  tracks and can turn on the spot; the turret follows the mouse and a click fires the main gun (3 s reload).
 
 You start where Ivaan's version starts: Beacon Street at Coolidge Corner, by the S.S. Pierce Building.
 

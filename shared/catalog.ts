@@ -83,6 +83,7 @@ export const ITEMS: Item[] = [
   { id: 'v_sports', name: 'Sports coupe', cat: 'vehicles', price: 58000, desc: '0-60 before the light changes.', level: 4, data: { model: 'sports' } },
   { id: 'v_muscle', name: 'Muscle car', cat: 'vehicles', price: 44000, desc: 'V8, rear-wheel drive, no apologies.', level: 3, data: { model: 'muscle' } },
   { id: 'v_police', name: 'Retired cruiser', cat: 'vehicles', price: 30000, desc: 'Ex-Brookline PD. Lights still work.', level: 5, data: { model: 'police' } },
+  { id: 'v_tank', name: 'Main battle tank', cat: 'vehicles', price: 150000, desc: 'Tracks, a turning turret and a main gun. Click to fire; aim with the mouse.', level: 6, data: { model: 'tank' } },
   // ------------------------------------------------------------ upgrades (apply to every car you drive)
   { id: 'u_engine1', name: 'Engine tune stage 1', cat: 'upgrades', price: 2500, desc: '+15% power.', data: { power: 1.15 } },
   { id: 'u_engine2', name: 'Engine tune stage 2', cat: 'upgrades', price: 7000, desc: '+30% power.', level: 3, data: { power: 1.3 } },

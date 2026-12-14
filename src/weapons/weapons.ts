@@ -74,8 +74,13 @@ export class Weapons {
   }
 
   launchRocket(origin: THREE.Vector3, dir: THREE.Vector3, owner: string, local: boolean, w = 'rpg') {
-    const m = new THREE.Group(); const gren = WEAPONS[w]?.projectile === 'grenade';
-    if (gren) {
+    const m = new THREE.Group(); const gren = WEAPONS[w]?.projectile === 'grenade'; const shell = w === 'tank';
+    if (shell) {
+      // tank round: a finned dart with a bright tracer
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 12).rotateX(Math.PI / 2), M(0x3a3a36, 0.8, 0.35)); m.add(body);
+      const tipM = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.14, 12).rotateX(Math.PI / 2), M(0x9a8a5a, 0.9, 0.3)); tipM.position.z = 0.42; m.add(tipM);
+      const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.01, 2.4, 8).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.85, toneMapped: false })); tr.position.z = -1.5; m.add(tr);
+    } else if (gren) {
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.09, 12).rotateX(Math.PI / 2), M(0x4b5236, 0.3, 0.5)); m.add(body);
       const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), M(0xc9a24a, 1, 0.3)); tip.position.z = 0.045; m.add(tip);
     } else {
@@ -85,7 +90,7 @@ export class Weapons {
       const flame = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.5, 10).rotateX(-Math.PI / 2), this.fireMat); flame.position.z = -0.55; m.add(flame);
     }
     m.position.copy(origin); m.lookAt(origin.clone().add(dir)); this.group.add(m);
-    this.rockets.push({ mesh: m, pos: origin.clone(), vel: dir.clone().multiplyScalar(gren ? 38 : 70), t: 0, owner, local, w });
+    this.rockets.push({ mesh: m, pos: origin.clone(), vel: dir.clone().multiplyScalar(shell ? 190 : gren ? 38 : 70), t: 0, owner, local, w });
   }
 
   explode(at: THREE.Vector3, size = 1) {
@@ -129,11 +134,11 @@ export class Weapons {
       const step = r.vel.clone().multiplyScalar(dt); const len = step.length();
       const hit = this.phys.ray(r.pos, step.clone().normalize(), len, groups(G.WORLD | G.VEH | G.PLAYER | G.PED | G.PROP, 0xffff), r.local ? exclude : null);
       const gren = WEAPONS[r.w]?.projectile === 'grenade';
-      if (Math.random() < (gren ? 0.25 : 0.6)) this.puff(r.pos.clone(), gren ? 0.08 : 0.18, gren ? 0.8 : 1.6, 0xb0b0b0);
+      if (r.w !== 'tank' && Math.random() < (gren ? 0.25 : 0.6)) this.puff(r.pos.clone(), gren ? 0.08 : 0.18, gren ? 0.8 : 1.6, 0xb0b0b0);
       if (hit || r.t > 6) {
         const at = hit ? new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z) : r.pos.clone();
         this.group.remove(r.mesh); this.rockets.splice(i, 1);
-        this.explode(at, gren ? 0.8 : 1); this.onExplode?.(at, r.owner, r.local, r.w);
+        this.explode(at, r.w === 'tank' ? 1.7 : gren ? 0.8 : 1); this.onExplode?.(at, r.owner, r.local, r.w);
         continue;
       }
       r.pos.add(step); r.vel.y -= (gren ? 9.8 : 1.2) * dt; r.mesh.position.copy(r.pos); r.mesh.lookAt(r.pos.clone().add(r.vel));
