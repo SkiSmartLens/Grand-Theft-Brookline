@@ -1,7 +1,10 @@
-// Casual online multiplayer over Lovable Cloud Realtime. Each browser owns its local player and
-// vehicle, broadcasts small state snapshots, and interpolates everyone else. Presence owns the
-// roster so departing players disappear. No account or separately hosted WebSocket server is needed.
+// Casual online multiplayer. Each browser owns its local player and vehicle, broadcasts small state
+// snapshots, and interpolates everyone else. Messages go out over every link that is up: Lovable Cloud
+// Realtime when the build has its settings, plus free public MQTT relays that need no key or setup, so
+// every copy of the game meets in the same public city. Duplicates are dropped by message id.
+// No account or separately hosted server is needed.
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import { mqttLink, type MqttLink } from './mqtt';
 import { PROTOCOL, C2S, S2C, NetPlayer, NetVehicle, PlayerLook } from '../../shared/protocol';
 import { applyPurchase, newProfile, WEAPONS, type Profile } from '../../shared/catalog';
 import { lookFromEquip } from '../../shared/look';
@@ -41,6 +44,12 @@ function cloudClient(): Promise<SupabaseClient | null> {
   }
   return cloud;
 }
+/** Public MQTT relays (WebSocket over TLS). Every copy of the game uses the same topic, so everyone meets. */
+const RELAYS: string[] = (import.meta.env.VITE_RELAY_URLS as string | undefined)?.split(',').map((u) => u.trim()).filter(Boolean)
+  ?? ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const RELAY_TOPIC = 'skismartlens/grand-theft-brookline/v1/public-1';
+const EVENTS = new Set(['state', 'chat', 'shot', 'boom', 'demolish', 'died']);
+
 const round = (n: number, places = 2) => +n.toFixed(places);
 const vec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
 
@@ -80,6 +89,11 @@ export class Net {
   private client: SupabaseClient | null = null;
   private joinTimer: ReturnType<typeof setTimeout> | null = null;
   private autoRetry = false;
+  private relays: MqttLink[] = [];
+  private cloudUp = false;
+  private welcomed = false;
+  private mid = 0;
+  private seen = new Set<string>();
 
   constructor(public name: string) {
     this.name = cleanPlayerName(name);
@@ -118,24 +132,107 @@ export class Net {
       this.onStatus?.('Could not reach the online city — retrying…');
       this.scheduleReconnect();
     }, JOIN_TIMEOUT_MS);
+    this.welcomed = false;
+    this.seen.clear();
+    this.startRelays(generation);
     void cloudClient().then((client) => {
-      if (generation !== this.generation) return;
-      if (!client) {
-        if (this.joinTimer) clearTimeout(this.joinTimer);
-        this.joinTimer = null;
-        this.onStatus?.('Offline · online play is not set up on this copy of the game');
-        this.onMsg?.({ t: 'error', text: 'Online play is not set up on this copy of the game. Play it at the Lovable link to join friends.' });
-        return;
-      }
+      if (generation !== this.generation || !client) return;
       this.client = client;
       this.join(client, generation, destination);
     });
   }
 
+  private startRelays(generation: number) {
+    const tag = this.you.replace(/-/g, '').slice(0, 12);
+    this.relays = RELAYS.map((url, i) => mqttLink(url, RELAY_TOPIC, `gtb${i}${tag}${Math.random().toString(36).slice(2, 6)}`, {
+      onOpen: () => { if (generation === this.generation) { console.log('[net] relay up:', url); this.goOnline(); } },
+      onMessage: (text) => { if (generation === this.generation) this.fromRelay(text); },
+      onClose: () => { if (generation === this.generation) { console.warn('[net] relay down:', url); this.linkLost(); } },
+    }));
+  }
+
+  private fromRelay(text: string) {
+    if (text.length > 20000) return;
+    let msg: { e?: unknown; p?: unknown };
+    try { msg = JSON.parse(text); } catch { return; }
+    if (typeof msg.e !== 'string' || !msg.p || typeof msg.p !== 'object') return;
+    this.deliver(msg.e, msg.p);
+  }
+
+  /** One entry point for every link: drops our own echoes and copies that arrived over another link. */
+  private deliver(event: string, payload: unknown) {
+    if (!EVENTS.has(event) || !payload || typeof payload !== 'object') return;
+    const p = payload as Record<string, unknown>;
+    if (p._s === this.you) return;
+    if (typeof p._m === 'string') {
+      if (this.seen.has(p._m)) return;
+      this.seen.add(p._m);
+      if (this.seen.size > 4000) { const keep = [...this.seen].slice(-2000); this.seen = new Set(keep); }
+    }
+    switch (event) {
+      case 'state': this.receiveState(p as unknown as StatePacket); return;
+      case 'chat': {
+        const c = p as { from?: string; name?: string; text?: string };
+        if (!c.from || !this.known(c.from)) return;
+        const text = cleanChatText(c.text);
+        if (text) this.onMsg?.({ t: 'chat', from: cleanPlayerName(c.name), text });
+        return;
+      }
+      case 'shot': this.receiveShot(p); return;
+      case 'boom': {
+        const b = p as unknown as Extract<S2C, { t: 'boom' }>;
+        if (b.by === this.you || !this.known(b.by) || !finiteVec(b.at, 3)) return;
+        this.onMsg?.({ t: 'boom', by: b.by, at: b.at as [number, number, number], w: String(b.w ?? '').slice(0, 12) });
+        return;
+      }
+      case 'demolish': {
+        const d = p as unknown as Extract<S2C, { t: 'demolish' }>;
+        if (!this.known(d.by) || !Array.isArray(d.ids)) return;
+        const ids = d.ids.filter((id) => typeof id === 'string' && /^\d+_\d+:\d+$/.test(id)).slice(0, 500);
+        if (ids.length) this.onMsg?.({ t: 'demolish', by: d.by, ids, d: finiteVec(d.d, 3) ? d.d as [number, number, number] : undefined });
+        return;
+      }
+      case 'died': {
+        const d = p as unknown as Extract<S2C, { t: 'died' }>;
+        if (d.by && !this.known(d.by)) return;
+        if (typeof d.who === 'string' && d.who !== this.you && this.known(d.who)) this.onMsg?.({ t: 'died', who: d.who, by: d.by, w: d.w });
+        return;
+      }
+    }
+  }
+
+  /** The first link to come up puts us online; more links only add routes. */
+  private goOnline() {
+    if (this.joinTimer) clearTimeout(this.joinTimer);
+    this.joinTimer = null;
+    this.online = true;
+    this.retries = 0;
+    if (!this.welcomed) {
+      this.welcomed = true;
+      this.onMsg?.({ t: 'welcome', v: PROTOCOL, you: this.you, token: '', room: this.room, private: this.isPrivate, profile: this.profile, tick: 0 });
+    }
+    this.status();
+  }
+
+  /** A link dropped: stay online while any other link is up, otherwise reconnect everything. */
+  private linkLost() {
+    if (this.cloudUp || this.relays.some((r) => r.open)) return;
+    if (!this.online) return; // still joining: the join watchdog handles it
+    this.online = false;
+    this.generation++;
+    this.dropChannel();
+    this.onStatus?.('Connection lost — retrying…');
+    this.scheduleReconnect();
+  }
+
   private dropChannel() {
     const old = this.channel;
     this.channel = null;
+    this.cloudUp = false;
     if (old && this.client) void this.client.removeChannel(old).catch(() => {});
+    const relays = this.relays;
+    this.relays = [];
+    for (const r of relays) r.close();
   }
 
   private join(client: SupabaseClient, generation: number, destination: { code: string; priv: boolean }) {
@@ -145,34 +242,7 @@ export class Net {
     this.channel = channel;
 
     channel
-      .on('broadcast', { event: 'state' }, ({ payload }) => this.receiveState(payload as StatePacket))
-      .on('broadcast', { event: 'chat' }, ({ payload }) => {
-        if (!payload || typeof payload !== 'object') return;
-        const p = payload as { from?: string; name?: string; text?: string };
-        if (!p.from || !this.known(p.from)) return;
-        const text = cleanChatText(p.text);
-        if (text) this.onMsg?.({ t: 'chat', from: cleanPlayerName(p.name), text });
-      })
-      .on('broadcast', { event: 'shot' }, ({ payload }) => this.receiveShot(payload))
-      .on('broadcast', { event: 'boom' }, ({ payload }) => {
-        if (!payload || typeof payload !== 'object') return;
-        const p = payload as Extract<S2C, { t: 'boom' }>;
-        if (p.by === this.you || !this.known(p.by) || !finiteVec(p.at, 3)) return;
-        this.onMsg?.({ t: 'boom', by: p.by, at: p.at as [number, number, number], w: String(p.w ?? '').slice(0, 12) });
-      })
-      .on('broadcast', { event: 'demolish' }, ({ payload }) => {
-        if (!payload || typeof payload !== 'object') return;
-        const p = payload as Extract<S2C, { t: 'demolish' }>;
-        if (!this.known(p.by) || !Array.isArray(p.ids)) return;
-        const ids = p.ids.filter((id) => typeof id === 'string' && /^\d+_\d+:\d+$/.test(id)).slice(0, 500);
-        if (ids.length) this.onMsg?.({ t: 'demolish', by: p.by, ids, d: finiteVec(p.d, 3) ? p.d as [number, number, number] : undefined });
-      })
-      .on('broadcast', { event: 'died' }, ({ payload }) => {
-        if (!payload || typeof payload !== 'object') return;
-        const p = payload as Extract<S2C, { t: 'died' }>;
-        if (p.by && !this.known(p.by)) return;
-        if (typeof p.who === 'string' && this.known(p.who)) this.onMsg?.({ t: 'died', who: p.who, by: p.by, w: p.w });
-      })
+      .on('broadcast', { event: '*' }, ({ event, payload }) => this.deliver(String(event), payload))
       .on('presence', { event: 'sync' }, () => this.syncRoster())
       .subscribe(async (status, err) => {
         if (generation !== this.generation || channel !== this.channel) return;
@@ -185,32 +255,27 @@ export class Net {
             this.generation++;
             if (this.joinTimer) clearTimeout(this.joinTimer);
             this.joinTimer = null;
+            this.online = false;
             this.dropChannel();
             return;
           }
           const tracked = await channel.track({ name: this.name, look: this.look });
           if (generation !== this.generation) return;
           if (tracked !== 'ok') {
+            // Cloud presence failed; the public relays (if up) still carry the game.
             console.warn('[net] presence track failed:', tracked);
-            this.generation++; this.dropChannel();
-            this.onStatus?.('Could not join the online city — retrying…');
-            this.scheduleReconnect();
             return;
           }
-          if (this.joinTimer) clearTimeout(this.joinTimer);
-          this.joinTimer = null;
-          this.online = true;
-          this.retries = 0;
+          this.cloudUp = true;
           this.presenceWire = JSON.stringify({ name: this.name, look: this.look });
           this.syncRoster();
-          this.onMsg?.({ t: 'welcome', v: PROTOCOL, you: this.you, token: '', room: destination.code, private: destination.priv, profile: this.profile, tick: 0 });
+          this.goOnline();
           return;
         }
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           console.warn('[net] channel', status, err?.message ?? '');
-          this.online = false;
-          this.onStatus?.('Connection lost — retrying…');
-          this.scheduleReconnect();
+          this.cloudUp = false;
+          this.linkLost();
         }
       });
   }
@@ -239,7 +304,7 @@ export class Net {
   }
 
   private syncPresence() {
-    if (!this.online || !this.channel) return;
+    if (!this.cloudUp || !this.channel) return;
     const wire = JSON.stringify({ name: this.name, look: this.look });
     if (wire === this.presenceWire) return;
     this.presenceWire = wire;
@@ -255,6 +320,7 @@ export class Net {
       if (this.roster.has(id)) { this.heard.delete(id); continue; }
       if (now - t < 6000) continue;
       this.heard.delete(id); gone = true;
+      this.onMsg?.({ t: 'event', text: `${this.players.get(id)?.n ?? 'A player'} left.` });
       this.players.delete(id); this.sequences.delete(id);
       for (const [key, vehicle] of this.vehicles) if (vehicle.owner === id) this.vehicles.delete(key);
     }
@@ -275,6 +341,7 @@ export class Net {
     this.roster = next;
     for (const id of next) {
       if (id === this.you || previous.has(id)) continue;
+      if (this.heard.has(id) || this.players.has(id)) { this.heard.delete(id); continue; }
       const name = cleanPlayerName(state[id]?.[0]?.name);
       this.onMsg?.({ t: 'event', text: `${name} joined.` });
       const early = this.pending.get(id);
@@ -291,12 +358,13 @@ export class Net {
   }
 
   private broadcast(event: string, payload: Record<string, unknown>) {
-    if (!this.online || !this.channel || document.hidden) return;
-    void this.channel.send({ type: 'broadcast', event, payload }).catch(() => {
-      this.online = false;
-      this.onStatus?.('Connection lost — retrying…');
-      this.scheduleReconnect();
-    });
+    if (!this.online || document.hidden) return;
+    const body = { ...payload, _s: this.you, _m: this.you.slice(0, 8) + ':' + (++this.mid) };
+    if (this.cloudUp && this.channel) void this.channel.send({ type: 'broadcast', event, payload: body }).catch(() => {});
+    if (this.relays.length) {
+      const text = JSON.stringify({ e: event, p: body });
+      for (const r of this.relays) r.publish(text);
+    }
   }
 
   send(m: C2S) {
@@ -354,7 +422,11 @@ export class Net {
     const p = packet.player;
     if (!p || !finiteVec(p.p, 3) || !Number.isFinite(p.r) || (p.v !== undefined && !finiteVec(p.v, 3))) return;
     if (packet.vehicle && (!finiteVec(packet.vehicle.p, 3) || !finiteVec(packet.vehicle.q, 4))) return;
-    if (!this.roster.has(packet.from)) { const fresh = !this.heard.has(packet.from); this.heard.set(packet.from, performance.now()); if (fresh) this.status(); }
+    if (!this.roster.has(packet.from)) {
+      const fresh = !this.heard.has(packet.from) && !this.players.has(packet.from);
+      this.heard.set(packet.from, performance.now());
+      if (fresh) { this.onMsg?.({ t: 'event', text: `${cleanPlayerName(p.n)} joined.` }); this.status(); }
+    }
     this.applyState(packet);
   }
 
