@@ -38,8 +38,8 @@ export function weaponModel(id: string): THREE.Object3D | null {
   g.quaternion.copy(GRIP_FRAME); return g;
 }
 
-export interface Hit { kind: 'world' | 'vehicle' | 'player' | 'none'; id?: string; point: THREE.Vector3; normal: THREE.Vector3; }
-export interface Targets { vehicleOf(c: RAPIER.Collider): string | null; playerOf(c: RAPIER.Collider): string | null }
+export interface Hit { kind: 'world' | 'vehicle' | 'player' | 'ped' | 'none'; id?: string; ped?: unknown; point: THREE.Vector3; normal: THREE.Vector3; }
+export interface Targets { vehicleOf(c: RAPIER.Collider): string | null; playerOf(c: RAPIER.Collider): string | null; pedOf?(c: RAPIER.Collider): unknown }
 
 interface Fx { obj: THREE.Object3D; t: number; life: number; update?: (k: number, dt: number) => void }
 interface Rocket { mesh: THREE.Object3D; pos: THREE.Vector3; vel: THREE.Vector3; t: number; owner: string; local: boolean; w: string }
@@ -73,7 +73,8 @@ export class Weapons {
       if (r) {
         const p = new THREE.Vector3(r.p.x, r.p.y, r.p.z), n = new THREE.Vector3(r.n.x, r.n.y, r.n.z);
         const v = this.targets.vehicleOf(r.collider), pl = this.targets.playerOf(r.collider);
-        hits.push({ kind: pl ? 'player' : v ? 'vehicle' : 'world', id: pl ?? v ?? undefined, point: p, normal: n });
+        const pd = !pl && !v ? this.targets.pedOf?.(r.collider) : null;
+        hits.push({ kind: pl ? 'player' : v ? 'vehicle' : pd ? 'ped' : 'world', id: pl ?? v ?? undefined, ped: pd ?? undefined, point: p, normal: n });
       } else hits.push({ kind: 'none', point: origin.clone().addScaledVector(d, w.range), normal: d.clone().negate() });
     }
     return hits;
@@ -88,6 +89,7 @@ export class Weapons {
       if (Math.random() < (w.pellets > 1 ? 0.35 : 1)) {
         const g = new THREE.BufferGeometry().setFromPoints([muzzle, h.point]); const l = new THREE.Line(g, this.tracerMat); this.add(l, 0.06, (k) => ((l.material as THREE.LineBasicMaterial).opacity = 1 - k), () => g.dispose());
       }
+      if (h.kind === 'ped' || h.kind === 'player') { this.puff(h.point, 0.16, 0.45, 0x6a0c0c); continue; }
       if (h.kind !== 'none') for (let i = 0; i < 4; i++) {
         const s = new THREE.Mesh(this.sparkGeo, this.sparkMat); s.position.copy(h.point);
         const v = h.normal.clone().multiplyScalar(2 + Math.random() * 2).add(new THREE.Vector3(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(3));

@@ -111,7 +111,18 @@ export class Avatar {
   look: PlayerLook = {};
   nameTag?: THREE.Sprite;
 
-  constructor(look: PlayerLook = {}) {
+  /** joints by name, so a copy of the rig (see `rig`) can find its own */
+  private static JOINTS = ['hips', 'torso', 'head', 'neck', 'armL', 'armR', 'foreL', 'foreR', 'legL', 'legR', 'shinL', 'shinR', 'handR', 'wristL', 'wristR', 'footL', 'footR'] as const;
+  /** An avatar that animates `root`, a clone of another avatar's rig. Used by pedestrians, whose meshes are baked
+   *  into one skinned mesh driven by these joints. */
+  static rig(root: THREE.Object3D) { return new Avatar({}, root); }
+
+  constructor(look: PlayerLook = {}, rigRoot?: THREE.Object3D) {
+    if (rigRoot) {
+      this.root = rigRoot as THREE.Group;
+      for (const k of Avatar.JOINTS) (this as any)[k] = rigRoot.getObjectByName(k);
+      return;
+    }
     const m = (c: number, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0 });
     this.mats = { skin: m(SKINS[1], 0.6), top: m(0x3b5f8a), legs: m(0x2a3550), shoes: m(0x222222, 0.5), hair: m(0x2a1d14, 0.9), eye: m(0x101010, 0.3) };
     const mesh = (g: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, mat); o.position.set(x, y, z); o.castShadow = true; parent.add(o); return o; };
@@ -179,6 +190,7 @@ export class Avatar {
       for (let i = 0; i < 4; i++) mesh(new THREE.BoxGeometry(0.05, 0.005, 0.008), M.lace, shoe, 0, 0.054 - i * 0.004, 0.06 - i * 0.022);
     }
     this.torso.add(this.extras);
+    for (const k of Avatar.JOINTS) (this as any)[k].name = k;
     this.dress(look);
   }
 

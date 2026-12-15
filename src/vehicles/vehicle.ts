@@ -115,7 +115,8 @@ export class Vehicle {
       this.ctrl.setWheelMaxSuspensionForce(i, mass * 40);
     }
     this.yOff = 0.55 - this.rest * 0.75 - this.wr;
-    this.snap();
+    // start both interpolation poses and the meshes where the body is, so a new car never reads as being at the origin
+    this.snap(); this.snap(); this.group.position.copy(this.cur.p); this.group.quaternion.copy(this.cur.q);
   }
 
   applyPaint() {
@@ -129,7 +130,12 @@ export class Vehicle {
   speed() { return this.ctrl.currentVehicleSpeed(); }
 
   /** one fixed physics step */
+  private fresh = true;
   drive(h: number, inp: DriveInput) {
+    // Rapier freezes (disables) a body whose wheel controller runs before the body has been through one world step,
+    // so a car taken from the kerb would hang in place: skip the controller on its first step
+    if (this.fresh) { this.fresh = false; return; }
+    if (!this.body.isEnabled()) this.body.setEnabled(true);
     if (this.dead) inp = { throttle: 0, brake: 0, steer: 0, handbrake: true, nitro: false };
     const T = this.T; const v = this.speed(); const vmax = this.maxSpeed;
     const steerMax = clamp(0.62 - Math.abs(v) * 0.0085, 0.16, 0.62);

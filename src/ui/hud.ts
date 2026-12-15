@@ -16,7 +16,7 @@ export class Hud {
         <div class="hud-bar hp"><b id="hud-hp"></b></div><div class="hud-bar ar"><b id="hud-ar"></b></div></div>
       <canvas id="hud-mini" width="220" height="220"></canvas>
       <div id="hud-speed"><b id="hud-kmh">0</b><span>mph</span><div id="hud-nitro"><b></b></div></div>
-      <div id="hud-cross"></div><div id="hud-scope"></div><div id="hud-hit"></div>
+      <div id="hud-cross"></div><div id="hud-scope"></div><div id="hud-hit"></div><div id="hud-combo"></div><div id="hud-pops"></div>
       <div id="hud-toasts"></div><div id="hud-help"></div>
       <div id="hud-chat"><div id="hud-chatlog"></div><input id="hud-chatin" maxlength="160" placeholder="Say something (Enter to send, Esc to cancel)"></div>
       <div id="hud-net"></div><div id="hud-fps"></div>
@@ -35,6 +35,10 @@ export class Hud {
   chat(from: string, text: string) { const d = document.createElement('div'); d.innerHTML = `<b></b> <span></span>`; d.querySelector('b')!.textContent = from + ':'; d.querySelector('span')!.textContent = text; this.chatLog.appendChild(d); while (this.chatLog.children.length > 8) this.chatLog.firstChild!.remove(); setTimeout(() => d.classList.add('old'), 12000); }
   toast(t: string, kind = '') { const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = t; this.toasts.appendChild(d); setTimeout(() => d.classList.add('out'), 3800); setTimeout(() => d.remove(), 4400); while (this.toasts.children.length > 5) this.toasts.firstChild!.remove(); }
   help(t: string) { (this.el.querySelector('#hud-help') as HTMLElement).textContent = t; }
+  /** street-cred style pop on the right: "NEAR MISS x3" */
+  pop(t: string, kind = '') { const box = this.el.querySelector('#hud-pops') as HTMLElement; const d = document.createElement('div'); d.className = 'pop ' + kind; d.textContent = t; box.appendChild(d); setTimeout(() => d.remove(), 1500); while (box.children.length > 4) box.firstChild!.remove(); }
+  /** the running combo and its cash, or null to hide it */
+  combo(t: string | null, kind = '') { const c = this.el.querySelector('#hud-combo') as HTMLElement; c.textContent = t ?? ''; c.className = t ? 'on ' + kind : kind; }
   hitMarker() { const h = this.el.querySelector('#hud-hit') as HTMLElement; h.classList.remove('on'); void h.offsetWidth; h.classList.add('on'); }
   dead(v: boolean) { this.el.querySelector('#hud-dead')!.classList.toggle('hidden', !v); }
   net(t: string) { (this.el.querySelector('#hud-net') as HTMLElement).textContent = t; }

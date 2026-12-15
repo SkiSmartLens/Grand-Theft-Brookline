@@ -1,0 +1,351 @@
+// Pedestrians: people walking the pavements, as in Ivaan's version. Each one is the player's procedural
+// avatar, baked into a single skinned mesh (one draw call) and animated by the same code as the player.
+// They walk along the street graph on the pavement, jump out of the way of fast cars, run from gunfire,
+// and fall when they are hit. Knocking one down drops cash, like Ivaan's game.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Avatar } from '../player/avatar';
+import { RAPIER, Physics, G, groups } from '../physics/physics';
+import type { Vehicle } from '../vehicles/vehicle';
+
+export interface PedHost {
+  phys: Physics; scene: THREE.Scene; streets: any;
+  groundY(x: number, z: number): number;
+  insideBuilding(x: number, z: number): boolean;
+  /** cars that can run people over: every local car, the player's included */
+  cars(): Iterable<Vehicle>;
+  playerCar(): Vehicle | null;
+  camera: THREE.Camera;
+  /** a pedestrian the player knocked down or shot dropped this much cash here */
+  onDrop(x: number, y: number, z: number, amount: number): void;
+  /** the player's car went close past someone who jumped clear */
+  onCloseCall(): void;
+  /** the player hit someone (shot, punched or ran over) */
+  onHit(killed: boolean): void;
+}
+
+const TOPS = [0x3b5f8a, 0x8a2f2f, 0x2f6b45, 0xd8d2c4, 0x23262b, 0x6d4c8a, 0xc98a2e, 0x7d8a96, 0xa8434f, 0x2d4f6b, 0xe0c15a, 0x4b5a3a, 0xf0eee8, 0x9a6a4a];
+const LEGS = [0x2a3550, 0x1d2535, 0x3a3a3a, 0x8a7a5a, 0x5a6470, 0x222222, 0x4a3b2c, 0x6b7f99];
+const SHOES = [0x222222, 0xf2f0ea, 0x5a3a24, 0x3a3f4a, 0x8a1f1f];
+const HAIR = [0x2a1d14, 0x0e0b09, 0x6b4a2b, 0xb8925a, 0x8a8a8a, 0x5a2a14];
+const SHOUTS = ['Watch it!', 'Hey!!', 'Are you crazy?!', 'Slow down!', 'Whoa!', 'Jeez!', 'Learn to drive!', 'Unbelievable!'];
+const SCREAMS = ['Run!', 'Help!', 'Aaah!', 'Call the cops!', 'He has a gun!', 'Get down!'];
+const OUCH = ['Ow!', 'Ouch!', 'Hey!', 'What the…'];
+
+interface Variant { geo: THREE.BufferGeometry; boneInv: THREE.Matrix4[]; rig: THREE.Object3D; height: number }
+interface Edge { a: number; b: number; w: number; pts: number[]; cum: number[]; len: number }
+
+interface Ped {
+  root: THREE.Group; av: Avatar; sk: THREE.SkinnedMesh; col: RAPIER.Collider;
+  pos: THREE.Vector3; vel: THREE.Vector3; yaw: number; spd: number; walk: number;
+  edge: number; u: number; dir: 1 | -1; side: 1 | -1; off: number;
+  state: 'walk' | 'flee' | 'dive' | 'down'; t: number; hp: number; seed: number;
+  fleeT: number; dive: THREE.Vector3; shoutCD: number; checkT: number; gy: number; gyT: number;
+  fall: number; fallDir: number; downT: number; spin: number; nearCar: Vehicle | null; nearT: number; stopT: number; rollT: number; drop: number;
+  bubble: THREE.Sprite | null; bubbleT: number; blood: THREE.Mesh | null;
+}
+
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _s = new THREE.Vector3();
+const PED_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
+const BLOOD_MAT = new THREE.MeshBasicMaterial({ color: 0x4a0606, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+const BLOOD_GEO = new THREE.CircleGeometry(0.7, 18).rotateX(-Math.PI / 2);
+const bubbleTex = new Map<string, THREE.Texture>();
+function bubble(text: string) {
+  let t = bubbleTex.get(text);
+  if (!t) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d')!;
+    x.font = '700 30px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.lineWidth = 6; x.strokeStyle = 'rgba(0,0,0,.75)'; x.strokeText(text, 128, 34); x.fillStyle = '#fff'; x.fillText(text, 128, 34);
+    t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; bubbleTex.set(text, t);
+  }
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true })); s.scale.set(1.6, 0.4, 1); s.renderOrder = 5; return s;
+}
+const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
+const R = (a: number, b: number) => a + Math.random() * (b - a);
+const angDiff = (a: number, b: number) => { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; };
+
+/** Bake an avatar's meshes into one skinned geometry whose bones are the avatar's joints. */
+function bake(look: any, hair: number, scale: number): Variant {
+  const a = new Avatar(look); a.mats.hair.color.setHex(hair);
+  const root = a.root; root.scale.setScalar(1); root.updateMatrixWorld(true);
+  const bones: THREE.Object3D[] = []; const index = new Map<THREE.Object3D, number>();
+  const underMesh = (o: THREE.Object3D) => { for (let q: THREE.Object3D | null = o; q; q = q.parent) if ((q as THREE.Mesh).isMesh || (q as THREE.Sprite).isSprite) return true; return false; };
+  root.traverse((o) => { if (!underMesh(o)) { index.set(o, bones.length); bones.push(o); } });
+  const parts: THREE.BufferGeometry[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    let b: THREE.Object3D | null = m.parent; while (b && !index.has(b)) b = b.parent; const bi = b ? index.get(b)! : 0;
+    let g = m.geometry.clone(); if (g.index) g = g.toNonIndexed();
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    g.applyMatrix4(m.matrixWorld);
+    const n = g.attributes.position.count; const col = (m.material as THREE.MeshStandardMaterial).color ?? new THREE.Color(0x888888);
+    const c = new Float32Array(n * 3), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) { c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b; si[i * 4] = bi; sw[i * 4] = 1; }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+    parts.push(g);
+  });
+  const geo = mergeGeometries(parts)!; for (const p of parts) p.dispose();
+  const boneInv = bones.map((b) => b.matrixWorld.clone().invert());
+  // keep only the joints for the rig that each pedestrian copies
+  const meshes: THREE.Object3D[] = []; root.traverse((o) => { if (((o as THREE.Mesh).isMesh || (o as THREE.Sprite).isSprite) && !underMesh(o.parent!)) meshes.push(o); });
+  for (const m of meshes) { m.removeFromParent(); (m as THREE.Mesh).geometry?.dispose?.(); }
+  return { geo, boneInv, rig: root, height: scale };
+}
+
+export class Peds {
+  list: Ped[] = []; private byCollider = new Map<number, Ped>();
+  private variants: Variant[] = []; private edges: Edge[] = []; private nodeEdges = new Map<number, number[]>(); private grid = new Map<string, number[]>();
+  max = 36; time = 0; private spawnT = 0;
+
+  constructor(private H: PedHost) {
+    const S = H.streets; if (!S) return;
+    (S.edges as number[][]).forEach((e, i) => {
+      const st = S.streets[e[2]]; const pts = e.slice(3); const cum = [0]; let L = 0;
+      for (let k = 2; k < pts.length; k += 2) { L += Math.hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1]); cum.push(L); }
+      const w = (st?.w ?? 8) / 2; this.edges.push({ a: e[0], b: e[1], w, pts, cum, len: L });
+      for (const n of [e[0], e[1]]) { let a = this.nodeEdges.get(n); if (!a) this.nodeEdges.set(n, (a = [])); a.push(i); }
+      for (let k = 0; k < pts.length; k += 2) { const key = Math.floor(pts[k] / 100) + ',' + Math.floor(pts[k + 1] / 100); let a = this.grid.get(key); if (!a) this.grid.set(key, (a = [])); if (a[a.length - 1] !== i) a.push(i); }
+    });
+  }
+
+  /** how many people walk around: scaled by the graphics quality */
+  setQuality(q: string) { this.max = q === 'low' ? 24 : q === 'medium' ? 44 : q === 'high' ? 60 : 72; }
+
+  private variant() {
+    if (this.variants.length < 10) {
+      const look: any = { top: pick(TOPS), legs: pick(LEGS), shoes: pick(SHOES), skin: Math.floor(Math.random() * 5) };
+      const r = Math.random(); if (r < 0.18) { look.hat = 'cap'; look.hatColor = pick(TOPS); } else if (r < 0.28) { look.hat = 'beanie'; look.hatColor = pick(TOPS); }
+      if (Math.random() < 0.22) look.back = 'backpack'; if (Math.random() < 0.12) look.face = 'shades';
+      this.variants.push(bake(look, pick(HAIR), R(0.92, 1.06)));
+    }
+    return pick(this.variants);
+  }
+
+  /** point and heading `u` metres along edge `ei`, `off` metres to the right of the way it is walked */
+  private at(ei: number, u: number, dir: number, off: number, out: THREE.Vector3) {
+    const e = this.edges[ei]; const p = e.pts; u = Math.max(0, Math.min(e.len, u));
+    let k = 1; while (k < e.cum.length - 1 && e.cum[k] < u) k++;
+    const x0 = p[(k - 1) * 2], z0 = p[(k - 1) * 2 + 1], x1 = p[k * 2], z1 = p[k * 2 + 1]; const l = e.cum[k] - e.cum[k - 1] || 1; const t = (u - e.cum[k - 1]) / l;
+    let dx = (x1 - x0) / l, dz = (z1 - z0) / l; if (dir < 0) { dx = -dx; dz = -dz; }
+    // right of the walking direction (x east, z south): (-dz, dx)
+    out.set(x0 + (x1 - x0) * t - dz * off, 0, z0 + (z1 - z0) * t + dx * off); return Math.atan2(dx, dz);
+  }
+  private sidewalk(w: number) { return w < 1.6 ? 0 : w + 1.5; } // w is the street's half width
+
+  private spawn(cx: number, cz: number) {
+    for (let tries = 0; tries < 12; tries++) {
+      const a = Math.random() * Math.PI * 2, r = 16 + 150 * Math.random() ** 1.8; const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r; // more people close by than far away
+      const cand = this.grid.get(Math.floor(x / 100) + ',' + Math.floor(z / 100)); if (!cand || !cand.length) continue;
+      const ei = pick(cand); const e = this.edges[ei]; if (e.len < 8) continue;
+      const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1, side: 1 | -1 = Math.random() < 0.5 ? 1 : -1; const u = R(2, e.len - 2);
+      let off = this.sidewalk(e.w) * side; this.at(ei, u, dir, off, _v);
+      if (this.H.insideBuilding(_v.x, _v.z)) { off = (e.w + 0.6) * side; this.at(ei, u, dir, off, _v); if (this.H.insideBuilding(_v.x, _v.z)) continue; }
+      const d = Math.hypot(_v.x - cx, _v.z - cz); if (d < 14) continue;
+      // don't pop into view right in front of the camera (except while the street first fills up)
+      if (d < 70 && this.time > 6) { _w.copy(_v).setY(this.H.groundY(_v.x, _v.z) + 1); const c = _w.project(this.H.camera); if (c.z < 1 && Math.abs(c.x) < 1.1 && Math.abs(c.y) < 1.1) continue; }
+      const y = this.H.groundY(_v.x, _v.z); if (!isFinite(y)) continue;
+      return this.add(_v.x, y, _v.z, ei, u, dir, Math.sign(off) as 1 | -1 || 1, Math.abs(off));
+    }
+    return null;
+  }
+
+  private add(x: number, y: number, z: number, edge: number, u: number, dir: 1 | -1, side: 1 | -1, off: number) {
+    const V = this.variant();
+    const rigRoot = V.rig.clone(true) as THREE.Group; const bones: THREE.Object3D[] = []; rigRoot.traverse((o) => bones.push(o));
+    const av = Avatar.rig(rigRoot);
+    const sk = new THREE.SkinnedMesh(V.geo, PED_MAT); sk.castShadow = true; sk.receiveShadow = false;
+    sk.bind(new THREE.Skeleton(bones as THREE.Bone[], V.boneInv), new THREE.Matrix4()); sk.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.4);
+    const root = new THREE.Group(); root.add(rigRoot); rigRoot.add(sk); rigRoot.scale.setScalar(V.height); root.position.set(x, y, z); root.rotation.order = 'YXZ';
+    this.H.scene.add(root);
+    const col = this.H.phys.world.createCollider(RAPIER.ColliderDesc.capsule(0.55, 0.3).setTranslation(x, y + 0.9, z).setCollisionGroups(groups(G.PED, G.WORLD)));
+    const p: Ped = { root, av, sk, col, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(), yaw: 0, spd: R(1.15, 1.6), walk: 0, edge, u, dir, side, off,
+      state: 'walk', t: 0, hp: 60, seed: Math.random(), fleeT: 0, dive: new THREE.Vector3(), shoutCD: 0, checkT: Math.random() * 0.4, gy: y, gyT: 0,
+      fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null };
+    this.at(edge, u, dir, off * side, _v); p.yaw = this.at(edge, Math.min(this.edges[edge].len, u + 1), dir, off * side, _w); p.yaw = Math.atan2(_w.x - _v.x, _w.z - _v.z) || p.yaw;
+    this.byCollider.set(col.handle, p); this.list.push(p); return p;
+  }
+
+  private remove(p: Ped) {
+    this.H.scene.remove(p.root); this.byCollider.delete(p.col.handle); this.H.phys.world.removeCollider(p.col, false);
+    if (p.blood) this.H.scene.remove(p.blood); if (p.bubble) p.bubble.material.dispose();
+    p.sk.skeleton.dispose(); this.list.splice(this.list.indexOf(p), 1);
+  }
+
+  pedOf(c: RAPIER.Collider) { const p = this.byCollider.get(c.handle); return p && p.state !== 'down' ? p : null; }
+
+  private say(p: Ped, text: string) {
+    if (p.shoutCD > 0) return; p.shoutCD = 4;
+    if (p.bubble) { p.root.remove(p.bubble); p.bubble.material.dispose(); }
+    p.bubble = bubble(text); p.bubble.position.set(0, 2.15, 0); p.root.add(p.bubble); p.bubbleT = 1.6;
+  }
+
+  /** gunfire, an explosion or a crash: people nearby run */
+  panic(at: THREE.Vector3, r: number) {
+    for (const p of this.list) { if (p.state === 'down') continue; if (p.pos.distanceToSquared(at) < r * r) { if (p.state !== 'flee' && Math.random() < 0.35) this.say(p, pick(SCREAMS)); p.state = 'flee'; p.fleeT = R(7, 11); p.spd = R(4.6, 5.6); p.vel.set(p.pos.x - at.x, 0, p.pos.z - at.z).normalize(); } }
+  }
+
+  /** damage from a bullet, a punch or a blast; `dir` is the way the hit pushes them */
+  hurt(p: Ped, dmg: number, dir: THREE.Vector3, byPlayer: boolean, fling = 0) {
+    if (p.state === 'down') return;
+    p.hp -= dmg; if (byPlayer) this.H.onHit(p.hp <= 0);
+    if (p.hp <= 0) { this.knockDown(p, dir, fling, byPlayer); return; }
+    this.say(p, pick(OUCH)); p.state = 'flee'; p.fleeT = R(8, 12); p.spd = R(4.8, 5.6); p.vel.set(dir.x, 0, dir.z).normalize();
+    this.panic(p.pos, 18);
+  }
+
+  private knockDown(p: Ped, dir: THREE.Vector3, fling: number, byPlayer: boolean) {
+    p.state = 'down'; p.downT = 0; p.fall = 0; p.hp = 0;
+    const h = _v.set(dir.x, 0, dir.z); const L = h.length() || 1; h.divideScalar(L);
+    // fall away from the hit: backwards if hit from the front
+    const fwdX = Math.sin(p.yaw), fwdZ = Math.cos(p.yaw); p.fallDir = h.x * fwdX + h.z * fwdZ > 0 ? 1 : -1;
+    p.vel.set(h.x * fling, fling > 4 ? fling * 0.35 : 0, h.z * fling); p.spin = fling > 4 ? R(-3, 3) : 0;
+    p.col.setEnabled(false); if (p.bubble) p.bubble.visible = false;
+    this.panic(p.pos, 25);
+    if (byPlayer && Math.random() < 0.85) p.drop = Math.round(R(10, 45)); // cash falls out once they land
+  }
+
+  /** an explosion: people inside the radius are thrown, people nearby run */
+  blast(at: THREE.Vector3, radius: number, dmg: number, byPlayer: boolean) {
+    for (const p of [...this.list]) {
+      if (p.state === 'down') continue; const d = p.pos.distanceTo(at); if (d > radius * 1.2) continue;
+      const k = 1 - d / (radius * 1.2); _w.copy(p.pos).sub(at).setY(0); if (_w.lengthSq() < 1e-4) _w.set(1, 0, 0);
+      this.hurt(p, dmg * k, _w, byPlayer, 6 + 10 * k);
+    }
+    this.panic(at, radius * 4);
+  }
+
+  update(dt: number, focus: THREE.Vector3) {
+    this.time += dt;
+    // keep the street populated around the player, a few new people at a time
+    this.spawnT -= dt; let alive = 0; for (const p of this.list) if (p.state !== 'down') alive++;
+    if (this.spawnT <= 0 && alive < this.max && this.edges.length) { this.spawnT = 0.1; for (let k = alive < this.max * 0.6 ? 3 : 1; k > 0; k--) this.spawn(focus.x, focus.z); }
+    const camPos = this.H.camera.position; const my = this.H.playerCar();
+    for (const p of [...this.list]) {
+      const dist = Math.hypot(p.pos.x - focus.x, p.pos.z - focus.z);
+      if (dist > 240 || (p.state === 'down' && (p.downT > 45 || (p.downT > 12 && dist > 90)))) { this.remove(p); continue; }
+      p.shoutCD -= dt; p.rollT -= dt; if (p.bubble) { p.bubbleT -= dt; if (p.bubbleT <= 0) { p.root.remove(p.bubble); p.bubble.material.dispose(); p.bubble = null; } }
+      if (p.state === 'down') { this.updateDown(p, dt); continue; }
+      const far = camPos.distanceToSquared(p.pos) > 70 * 70;
+      // cars: get hit or jump clear
+      for (const c of this.H.cars()) {
+        if (c.dead) continue; const cp = c.pos(); const dx = p.pos.x - cp.x, dz = p.pos.z - cp.z; if (dx * dx + dz * dz > 100) continue;
+        const lv = c.body.linvel(); const sp = Math.hypot(lv.x, lv.z); if (sp < 3) continue;
+        const yaw = c.yaw(); const fx = Math.cos(yaw), fz = -Math.sin(yaw); // the car's nose is its local +x
+        const l = dx * fx + dz * fz, s = dx * -fz + dz * fx; const hl = c.T.L / 2, hw = c.T.W / 2;
+        if (Math.abs(l) < hl + 0.25 && Math.abs(s) < hw + 0.3 && Math.abs(p.pos.y - cp.y) < 2.5) {
+          // hit
+          const dmg = sp * 5.5; _w.set(lv.x, 0, lv.z);
+          if (c === my && p.nearCar === c) p.nearCar = null;
+          if (p.hp - dmg <= 0) { if (c === my) this.H.onHit(true); this.knockDown(p, _w, Math.min(14, sp * 0.75), c === my); if (c === my) this.say(p, ''); }
+          else this.hurt(p, dmg, _w, c === my);
+          break;
+        }
+        // about to be hit: dive out of the way, sideways from the car's path
+        const ahead = (lv.x * dx + lv.z * dz) / sp; const lat = Math.abs((lv.x * dz - lv.z * dx) / sp);
+        // most people jump clear; some freeze in the headlights
+        if (sp > 7 && ahead > -1 && ahead < 3 + sp * 0.35 && lat < hw + 2.2 && p.state !== 'dive' && p.rollT <= 0) {
+          p.rollT = 2; if (Math.random() > 0.7) { p.stopT = 1.2; if (p.state === 'walk') this.say(p, pick(SCREAMS)); continue; }
+          const sgn = Math.sign(lv.x * dz - lv.z * dx) || 1; p.dive.set(-lv.z / sp * sgn, 0, lv.x / sp * sgn).multiplyScalar(R(6.5, 8.5));
+          if (this.H.phys.ray({ x: p.pos.x, y: p.pos.y + 0.8, z: p.pos.z }, _s.copy(p.dive).normalize(), 3, groups(G.PED, G.WORLD))) p.dive.negate();
+          p.state = 'dive'; p.t = 0.42; p.yaw = Math.atan2(p.dive.x, p.dive.z);
+          if (c === my) { p.nearCar = c; p.nearT = 1.2; this.say(p, pick(SHOUTS)); }
+          continue;
+        }
+      }
+      if ((p.state as string) === 'down') continue;
+      // a close call pays once the car has gone past and they are still standing
+      if (p.nearCar) { p.nearT -= dt; if (p.nearT <= 0) { if (p.nearCar === my) this.H.onCloseCall(); p.nearCar = null; } }
+
+      let speed = 0;
+      if (p.state === 'dive') {
+        p.t -= dt; const k = Math.max(0, p.t / 0.42); this.move(p, p.dive.x * k * dt, p.dive.z * k * dt); speed = 6 * k;
+        if (p.t <= 0) { p.state = 'flee'; p.fleeT = R(4, 7); p.spd = R(4.6, 5.4); p.vel.copy(p.dive).normalize(); }
+      } else if (p.state === 'flee') {
+        p.fleeT -= dt; const wob = Math.sin(this.time * 2 + p.seed * 9) * 0.4; const a = Math.atan2(p.vel.x, p.vel.z) + wob * dt;
+        p.vel.set(Math.sin(a), 0, Math.cos(a)); p.yaw += angDiff(a, p.yaw) * Math.min(1, dt * 8);
+        if (!this.move(p, p.vel.x * p.spd * dt, p.vel.z * p.spd * dt)) { const turn = (p.seed > 0.5 ? 1 : -1) * R(0.8, 1.6); p.vel.applyAxisAngle(_s.set(0, 1, 0), turn); }
+        speed = p.spd;
+        if (p.fleeT <= 0) this.rejoin(p);
+      } else {
+        // walk the pavement, looking a couple of metres ahead
+        const e = this.edges[p.edge];
+        if (p.stopT > 0) { p.stopT -= dt; }
+        else {
+          p.u += p.dir * p.spd * dt;
+          if (p.u > e.len || p.u < 0) this.nextEdge(p);
+          const look = p.u + p.dir * 2.2; this.at(p.edge, look, p.dir, p.off * p.side, _v);
+          const want = Math.atan2(_v.x - p.pos.x, _v.z - p.pos.z); p.yaw += angDiff(want, p.yaw) * Math.min(1, dt * 5);
+          const ok = this.move(p, Math.sin(p.yaw) * p.spd * dt, Math.cos(p.yaw) * p.spd * dt);
+          if (!ok) { p.dir = (p.dir === 1 ? -1 : 1); p.yaw += Math.PI; }
+          // drift back onto the pavement line
+          this.at(p.edge, p.u, p.dir, p.off * p.side, _v); const off = Math.hypot(_v.x - p.pos.x, _v.z - p.pos.z);
+          if (off > 8) this.rejoin(p); // pushed far off the pavement: pick it up again from where they stand
+          else { const k = Math.min(dt * 0.8, (dt * 0.6) / Math.max(off, 1e-3)); p.pos.x += (_v.x - p.pos.x) * k; p.pos.z += (_v.z - p.pos.z) * k; }
+          speed = p.spd;
+          if (Math.random() < dt * 0.02) p.stopT = R(1.5, 5); // stop to look at a shop window now and then
+        }
+      }
+      // feet on the ground
+      p.gyT -= dt; if (p.gyT <= 0) { p.gyT = far ? 0.6 : 0.2; p.gy = this.H.groundY(p.pos.x, p.pos.z); }
+      p.pos.y += (p.gy - p.pos.y) * Math.min(1, dt * 12);
+      p.walk += (speed - p.walk) * Math.min(1, dt * 6);
+      p.root.position.copy(p.pos); p.root.rotation.set(0, p.yaw, 0);
+      p.col.setTranslation({ x: p.pos.x, y: p.pos.y + 0.9, z: p.pos.z });
+      // animation: full rate up close, a few times a second far away
+      p.t += dt;
+      if (!far || (this.time * 10 + p.seed * 10) % 3 < 1) {
+        _f.set(Math.sin(p.yaw) * p.walk, 0, Math.cos(p.yaw) * p.walk);
+        p.av.animate(far ? dt * 3 : dt, p.walk, { grounded: true, aiming: false, pitch: 0, vel: _f, vy: 0, crouch: p.state === 'dive' });
+      }
+      p.sk.castShadow = !far;
+    }
+  }
+
+  /** move by (dx, dz) unless that walks into a building */
+  private move(p: Ped, dx: number, dz: number) {
+    const nx = p.pos.x + dx, nz = p.pos.z + dz;
+    const hit = this.H.phys.ray({ x: p.pos.x, y: p.pos.y + 0.8, z: p.pos.z }, _s.set(dx, 0, dz).normalize(), Math.hypot(dx, dz) + 0.35, groups(G.PED, G.WORLD));
+    if (hit) return false;
+    p.pos.x = nx; p.pos.z = nz; return true;
+  }
+
+  private nextEdge(p: Ped) {
+    const e = this.edges[p.edge]; const node = p.dir > 0 ? e.b : e.a; const opts = (this.nodeEdges.get(node) ?? []).filter((i) => i !== p.edge && this.edges[i].len > 4);
+    if (!opts.length) { p.dir = p.dir > 0 ? -1 : 1; p.u = Math.max(0, Math.min(e.len, p.u)); return; }
+    const ni = pick(opts); const n = this.edges[ni]; p.edge = ni; p.dir = n.a === node ? 1 : -1; p.u = p.dir > 0 ? 0 : n.len; p.off = this.sidewalk(n.w);
+  }
+
+  /** after running away, go back to walking along the nearest street */
+  private rejoin(p: Ped) {
+    const cand = this.grid.get(Math.floor(p.pos.x / 100) + ',' + Math.floor(p.pos.z / 100)) ?? [];
+    let best = -1, bu = 0, bd = 1e9;
+    for (const ei of cand) { const e = this.edges[ei]; for (let k = 0; k < e.pts.length; k += 2) { const d = (e.pts[k] - p.pos.x) ** 2 + (e.pts[k + 1] - p.pos.z) ** 2; if (d < bd) { bd = d; best = ei; bu = e.cum[k / 2]; } } }
+    p.state = 'walk'; p.spd = R(1.15, 1.6);
+    if (best < 0) return; p.edge = best; p.u = bu; p.dir = Math.random() < 0.5 ? 1 : -1; p.off = this.sidewalk(this.edges[best].w);
+    this.at(best, bu, p.dir, p.off, _v); const r = (_v.x - p.pos.x) ** 2 + (_v.z - p.pos.z) ** 2; this.at(best, bu, p.dir, -p.off, _w);
+    p.side = r < (_w.x - p.pos.x) ** 2 + (_w.z - p.pos.z) ** 2 ? 1 : -1;
+  }
+
+  /** falling over and lying still */
+  private updateDown(p: Ped, dt: number) {
+    p.downT += dt;
+    if (p.drop && p.downT > 0.7) { this.H.onDrop(p.pos.x + R(-0.5, 0.5), p.gy, p.pos.z + R(-0.5, 0.5), p.drop); p.drop = 0; }
+    if (p.downT < 3) {
+      p.vel.y -= 9.8 * dt; this.move(p, p.vel.x * dt, p.vel.z * dt); p.pos.y += p.vel.y * dt; p.yaw += p.spin * dt;
+      if (p.downT > 0.1) { p.gy = this.H.groundY(p.pos.x, p.pos.z); }
+      if (p.pos.y < p.gy) { p.pos.y = p.gy; p.vel.y = Math.abs(p.vel.y) > 3 ? -p.vel.y * 0.25 : 0; p.vel.x *= 0.6; p.vel.z *= 0.6; p.spin *= 0.5; }
+      p.vel.x *= 1 - Math.min(1, dt * 1.2); p.vel.z *= 1 - Math.min(1, dt * 1.2);
+      p.fall = Math.min(1, p.fall + dt * (2.2 + p.fall * 4));
+      // go limp: knees and arms fold
+      p.av.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, crouch: p.fall < 0.6 });
+    }
+    if (!p.blood && p.downT > 0.6 && Math.abs(p.pos.y - p.gy) < 0.2) {
+      const b = new THREE.Mesh(BLOOD_GEO, BLOOD_MAT); b.position.set(p.pos.x - Math.sin(p.yaw) * 0.8 * p.fallDir, p.gy + 0.03, p.pos.z - Math.cos(p.yaw) * 0.8 * p.fallDir); b.scale.setScalar(0.2);
+      this.H.scene.add(b); p.blood = b;
+    }
+    if (p.blood && p.blood.scale.x < 1) p.blood.scale.setScalar(Math.min(1, p.blood.scale.x + dt * 0.15));
+    const e = p.fall * p.fall * (3 - 2 * p.fall);
+    p.root.position.set(p.pos.x, p.pos.y + 0.13 * e, p.pos.z); p.root.rotation.set(-p.fallDir * e * Math.PI / 2 * 0.97, p.yaw, 0);
+  }
+}

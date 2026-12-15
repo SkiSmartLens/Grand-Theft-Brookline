@@ -28,6 +28,8 @@ import { ProfileStore } from './shop/profile';
 import { Shop } from './shop/shop';
 import { Hud, Blip } from './ui/hud';
 import { Net } from './net/net';
+import { Peds } from './npc/peds';
+import { Cred } from './npc/cred';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -87,6 +89,7 @@ export class Game {
     this.weapons = new Weapons(this.phys, {
       vehicleOf: (c) => this.colliderToVehicle.get(c.handle) ?? null,
       playerOf: (c) => this.colliderToRemote.get(c.handle) ?? null,
+      pedOf: (c) => this.peds?.pedOf(c) ?? null,
     });
     this.weapons.onExplode = (at, owner, local, w) => {
       if (w === 'tank') { this.explosion(at, 11, 950, local); if (local) this.net.send({ t: 'boom', at: v3(at), w: 'tank' }); return; }
@@ -127,6 +130,17 @@ export class Game {
     this.player = new Player(this.phys, this.home.x, this.groundY(this.home.x, this.home.z), this.home.z);
     this.player.yaw = this.homeYaw; this.cam.yaw = this.homeYaw; this.cam.pitch = 0.12;
     this.gfx.scene.add(this.player.avatar.root);
+    // people on the pavements, and street cred for driving close to things, like Ivaan's version
+    this.peds = new Peds({
+      phys: this.phys, scene: this.gfx.scene, streets: this.streamer.streets, camera: this.gfx.camera,
+      groundY: (x, z) => this.groundY(x, z), insideBuilding: (x, z) => this.insideBuilding(x, z),
+      cars: () => this.vehicles.values(), playerCar: () => this.car,
+      onDrop: (x, y, z, amount) => this.makePickup(x, y + 0.45, z, amount),
+      onCloseCall: () => this.cred.add('CLOSE CALL', undefined, 10 * (this.cred.combo + 1)),
+      onHit: (killed) => { this.hud.hitMarker(); if (this.car && killed) this.cred.add('HIT'); },
+    });
+    this.peds.setQuality(this.settings.quality);
+    this.cred = new Cred(this.hud, (amt, n) => { this.earn('stunt', amt); this.hud.toast(`Combo x${n}: +$${amt}`, 'good'); });
     this.store.on((p) => {
       this.player.avatar.dress(lookFromEquip(p.equip));
       if (!this.store.weapons().includes(this.weapon)) this.selectWeapon('fists');
@@ -170,7 +184,7 @@ export class Game {
     const h = this.hud;
     h.onChat = (t) => { if (this.net.online) this.net.send({ t: 'chat', text: t }); else h.chat('You', t); };
     h.onSettings = (s) => {
-      this.settings = s; this.gfx.applySettings(); this.streamer.radius = s.tileRadius; this.streamer.lod = { ...LOD[s.quality] }; this.streamer.markDirty();
+      this.settings = s; this.gfx.applySettings(); this.streamer.radius = s.tileRadius; this.streamer.lod = { ...LOD[s.quality] }; this.streamer.markDirty(); this.peds?.setQuality(s.quality);
       this.cam.baseFov = s.fov; this.audio.setVolume(s.volume); if (s.name) { this.net.name = s.name; this.store.profile.name = s.name; }
     };
     h.onFullscreen = () => this.toggleFullscreen();
@@ -289,6 +303,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
+  peds!: Peds; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -337,7 +352,7 @@ export class Game {
     if (I.locked && I.enabled) this.cam.mouse(I.mouse.dx, I.mouse.dy, this.settings.mouseSens, this.settings.invertY);
 
     // ---- waiting for the ground under us to stream in
-    const fp = this.car ? this.car.pos() : P.pos;
+    const fp = this.car ? (({ x, z }) => ({ x, z }))(this.car.body.translation()) : P.pos;
     const ready = this.streamer.groundReady(fp.x, fp.z) || this.inRegion(fp);
     if (!ready && !this.waitGround) { this.waitGround = true; this.hud.help('Loading this part of Brookline…'); }
     if (ready && this.waitGround) { this.waitGround = false; if (!this.car) { const o = this.openSpot(P.pos.x, P.pos.z); const y = this.groundY(o.x, o.z); if (o.x !== P.pos.x || o.z !== P.pos.z || P.pos.y < y + 0.5 || P.pos.y > y + 40) P.teleport(o.x, y, o.z); } this.hud.help(''); }
@@ -364,9 +379,10 @@ export class Game {
     if (this.car) {
       const lv = this.car.body.linvel(); const v = new THREE.Vector3(lv.x, lv.y, lv.z);
       const dv = v.distanceTo(this.lastVel); this.prevCarVel.copy(this.lastVel); this.lastVel.copy(v);
-      if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.audio.crash(dv); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
+      if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.audio.crash(dv); this.cred.lose(); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
       let air = true; for (let i = 0; i < 4; i++) if (this.car.ctrl.wheelIsInContact(i)) air = false;
       if (air) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
+      if (!this.waitGround) this.streetCred(dt, air);
       this.audio.engine(true, this.car.rpm, drive.throttle);
     } else this.audio.engine(false);
 
@@ -402,6 +418,8 @@ export class Game {
     for (const h of this.homes) h.update(this.gfx.nightness);
     this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
     this.updateWrecks(dt);
+    if (!this.waitGround) this.peds.update(dt, focus);
+    this.cred.update(dt);
     this.updatePickups(dt, focus);
     this.updateEconomy(dt);
     this.updateWeather(dt);
@@ -424,7 +442,7 @@ export class Game {
   }
 
   private menu(v: boolean) { this.hud.menu(v, this.settings, { room: this.net.room, players: this.remotes.size + 1, online: this.net.online }); }
-  private inRegion(p: THREE.Vector3) { for (const r of this.regions.values()) if (Math.hypot(p.x - r.center.x, p.z - r.center.z) < 1600) return true; return false; }
+  private inRegion(p: { x: number; z: number }) { for (const r of this.regions.values()) if (Math.hypot(p.x - r.center.x, p.z - r.center.z) < 1600) return true; return false; }
 
   // ------------------------------------------------------------------ HUD
   private drawHud(focus: THREE.Vector3) {
@@ -497,6 +515,7 @@ export class Game {
     const spread = (this.aiming ? 0.5 : 1.2) * (moving ? 1.6 : 1) * (P.crouch ? 0.7 : 1);
     this.audio.shot(d.sound);
     if (d.slot === 0) P.punchT = 0.3; else P.avatar.fire(d.recoil);
+    if (d.slot > 0) this.peds.panic(muzzle, 55);
     if (d.projectile) {
       const lob = d.projectile === 'grenade' ? aimDir.clone().add(new THREE.Vector3(0, 0.12, 0)).normalize() : aimDir;
       this.weapons.launchRocket(muzzle, lob, this.net.you || 'me', true, d.id);
@@ -508,6 +527,7 @@ export class Game {
       for (const h of hits) {
         if (h.kind === 'vehicle' && h.id) { const v = this.vehicles.get(h.id); if (v && !v.remote) { v.damage(d.dmg * 0.18); this.carCheck(v); } }
         if (h.kind === 'player' && h.id) perPlayer.set(h.id, (perPlayer.get(h.id) ?? 0) + 1);
+        if (h.kind === 'ped' && h.ped) this.peds.hurt(h.ped as any, d.dmg, aimDir, true, d.slot === 0 ? 2 : Math.min(6, d.dmg * 0.08));
       }
       for (const h of hits) if (h.kind === 'world') this.demo.bullet(h.point, d.dmg);
       if (perPlayer.size) this.hud.hitMarker();
@@ -560,6 +580,7 @@ export class Game {
       if (v === this.car) this.hurtMe(dmg * 0.25 * k);
     }
     if (local) this.demo.blast(at, radius, dmg);
+    this.peds?.blast(at, radius, dmg, local);
   }
   private wakeParked(c: ParkedCar) {
     this.streamer.take(c);
@@ -703,12 +724,7 @@ export class Game {
       this.pickupT = 3;
       const a = Math.random() * Math.PI * 2, r = 60 + Math.random() * 240; const s = this.nearestStreet(focus.x + Math.cos(a) * r, focus.z + Math.sin(a) * r, 60);
       if (s && this.streamer.groundReady(s.x, s.z)) {
-        const amount = 25 * (1 + Math.floor(Math.random() * 6)); const y = this.groundY(s.x, s.z) + 0.7;
-        const m = new THREE.Group();
-        const bills = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.22), new THREE.MeshStandardMaterial({ color: 0x4f9a52, emissive: 0x1d5a22, emissiveIntensity: 0.6, roughness: 0.6 }));
-        const band = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.15, 0.23), new THREE.MeshStandardMaterial({ color: 0xe8e0c0 }));
-        m.add(bills, band); const glow = new THREE.PointLight(0x5cff7a, 6, 6, 2); glow.position.y = 0.4;
-        m.position.set(s.x, y, s.z); this.gfx.scene.add(m); this.pickups.push({ mesh: m, x: s.x, y, z: s.z, amount, unlight: virtualLight(glow, m) });
+        const amount = 25 * (1 + Math.floor(Math.random() * 6)); this.makePickup(s.x, this.groundY(s.x, s.z) + 0.7, s.z, amount);
       }
     }
     const P = this.car ? this.car.pos() : this.player.feet();
@@ -718,6 +734,37 @@ export class Game {
       if (d < (this.car ? 3 : 1.4) && Math.abs(P.y + 0.7 - p.y) < 3) { this.earn('pickup', p.amount); this.hud.toast(`+$${p.amount}`, 'good'); this.dropPickup(i); }
       else if (d > 450) this.dropPickup(i);
     }
+  }
+  /** a bundle of cash lying on the ground, picked up by walking or driving over it */
+  makePickup(x: number, y: number, z: number, amount: number) {
+    const m = new THREE.Group();
+    const bills = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.22), new THREE.MeshStandardMaterial({ color: 0x4f9a52, emissive: 0x1d5a22, emissiveIntensity: 0.6, roughness: 0.6 }));
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.15, 0.23), new THREE.MeshStandardMaterial({ color: 0xe8e0c0 }));
+    m.add(bills, band); const glow = new THREE.PointLight(0x5cff7a, 6, 6, 2); glow.position.y = 0.4;
+    m.position.set(x, y, z); this.gfx.scene.add(m); this.pickups.push({ mesh: m, x, y, z, amount, unlight: virtualLight(glow, m) });
+  }
+  /** near misses with other cars and drifts build a combo, like Ivaan's street cred */
+  private streetCred(dt: number, air: boolean) {
+    const c = this.car!; if (c.dead || c.plane) return;
+    const lv = c.body.linvel(); const sp = Math.hypot(lv.x, lv.z); const yaw = c.yaw(); const fx = Math.cos(yaw), fz = -Math.sin(yaw);
+    const cp = c.body.translation(); const hw = c.T.W / 2, hl = c.T.L / 2;
+    if (sp > 13) {
+      const near = (key: string, x: number, z: number, L: number, W: number) => {
+        const dx = x - cp.x, dz = z - cp.z; const l = dx * fx + dz * fz, side = Math.abs(dx * -fz + dz * fx);
+        const gap = side - hw - W / 2;
+        if (Math.abs(l) < hl + L / 2 - 0.5 && gap > 0.12 && gap < 1.5) this.cred.add('NEAR MISS', key);
+      };
+      for (const v of this.vehicles.values()) {
+        if (v === c || v.dead) continue; const p = v.pos(); if ((p.x - cp.x) ** 2 + (p.z - cp.z) ** 2 > 64) continue;
+        const ov = v.body.linvel(); if (Math.hypot(lv.x - ov.x, lv.z - ov.z) < 12) continue;
+        near(`v${v.id}`, p.x, p.z, v.T.L, v.T.W);
+      }
+      for (const pc of this.streamer.parkedNear(cp.x, cp.z, 8, this.parkedTmp)) { const T = CAR_TYPES[pc.type] ?? CAR_TYPES[0]; near(`p${pc.id}`, pc.x, pc.z, T.L, T.W); }
+    }
+    // drifting: sliding sideways at speed
+    const lat = Math.abs(lv.x * -fz + lv.z * fx);
+    if (!air && lat > 3.2 && sp > 11) this.driftT += dt;
+    else if (this.driftT > 0) { if (this.driftT > 1) { const t = this.driftT; this.cred.add(`DRIFT ${t.toFixed(1)}s`, undefined, t * t * 6 + t * 10); } this.driftT = 0; }
   }
   private dropPickup(i: number) { const p = this.pickups[i]; p.unlight?.(); this.gfx.scene.remove(p.mesh); p.mesh.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); this.pickups.splice(i, 1); }
   private updateEconomy(dt: number) {

@@ -356,6 +356,15 @@ export class Streamer {
     }
     return best;
   }
+  /** every parked car within r metres of (x,z) */
+  parkedNear(x: number, z: number, r: number, out: ParkedCar[] = []) {
+    out.length = 0; const tx = Math.floor(x / 500), tz = Math.floor(z / 500);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const t = this.tiles.get(KEY(tx + dx, tz + dz)); if (!t) continue;
+      for (const c of t.cars) if (!c.taken && (c.x - x) ** 2 + (c.z - z) ** 2 < r * r) out.push(c);
+    }
+    return out;
+  }
   take(c: ParkedCar) { c.taken = true; if (c.collider) { this.physics.world.removeCollider(c.collider, false); c.collider = undefined; } this.dirty = true; }
 
   /** true once the tile under (x,z) has colliders */
