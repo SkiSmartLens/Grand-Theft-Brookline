@@ -111,7 +111,12 @@ export const GROUND = `    {float k=floor(vKind+.5);vec2 p=vWP.xz;vec3 c;float n
     vec3 snow=vec3(.9,.92,.96)*(.92+.06*n2+.04*n3);
     float sAmt=uSnow*(.78+.22*smoothstep(.3,.7,fbm(p*.11)));bool soft=false;
     if(k>14.5){float w=uWet*(.55+.45*fbm(p*.1+4.));
-      if(k<15.5){c=vec3(.12,.12,.125)*(.82+.3*fbm(p*.6))*(.93+.14*n3);float st=smoothstep(.55,.8,fbm(p*.18+2.));c*=1.-st*.18;pRough=.82;}
+      if(k<15.5){c=vec3(.12,.12,.125)*(.82+.3*fbm(p*.6))*(.93+.14*n3);float st=smoothstep(.55,.8,fbm(p*.18+2.));c*=1.-st*.18;
+      {float sp=h21(floor(p*38.));sp=mix(.5,sp,aa);c*=.8+.4*sp;c*=.85+.3*fbm(p*2.2);c+=vec3(.05,.048,.045)*step(.93,sp)*aa;
+       float tar=smoothstep(.035,.005,abs(fbm(p*.18+19.)-.5))*smoothstep(.4,.55,vnoise(p*.03+3.));c=mix(c,vec3(.03,.029,.028),tar*.9);
+       vec2 pc=floor(p/7.+vec2(fbm(p*.05)*.6));float ph=h21(pc+71.);float pm=step(.8,ph)*step(.25,fract(p.x/7.+fbm(p*.05)*.6))*step(.3,fract(p.y/7.+fbm(p*.05)*.6));c=mix(c,vec3(.085,.082,.08)*(.85+.3*n3),pm*.9);
+       float oil=smoothstep(.72,.9,vnoise(p*.55+33.))*smoothstep(.55,.75,vnoise(p*.05+8.));c*=1.-oil*.45;
+       pRough=.94-tar*.4-oil*.3-pm*.08;pEnv=.45+tar*.6;}}
       else if(k<16.5){vec2 q=p*vec2(5.,10.);q.x+=step(1.,mod(floor(q.y),2.))*.5;vec2 f=fract(q);float j=step(.06,f.x)*step(.08,f.y);float h=h21(floor(q));c=mix(vec3(.24,.2,.18),mix(vec3(.47,.2,.14),vec3(.58,.28,.18),h)*(.85+.2*n3),j);pRough=.86;pH=(j-1.)*.006;}
       else if(k<17.5){c=vec3(.34,.335,.32)*(.88+.14*fbm(p*.8))*(.95+.08*n3);if(fract(p.x/3.)<.012||fract(p.y/3.)<.012)c*=.7;pRough=.84;}
       else if(k<18.5){c=vec3(.52,.48,.42)*(.62+.6*vnoise(p*14.))*(.9+.15*fbm(p*.5));pRough=1.;pH=vnoise(p*14.)*.01;}
@@ -119,10 +124,18 @@ export const GROUND = `    {float k=floor(vKind+.5);vec2 p=vWP.xz;vec3 c;float n
       c*=mix(1.,.6,w);pRough=mix(pRough,.25,w);c=mix(c,snow,uSnow*.5*smoothstep(.55,.75,fbm(p*.3+1.)));}
     else if(k<.5){c=grass;soft=true;}
     else if(k<1.5){c=vec3(.118,.112,.106)*(.78+.3*fbm(p*.35))*(.9+.2*n3);c*=1.-.22*smoothstep(.6,.75,fbm(p*.11+31.));c=mix(c,vec3(.15,.15,.15),.5*smoothstep(.7,.85,fbm(p*.08+40.)));float cr=smoothstep(.008,0.,abs(fbm(p*.25+7.)-.5))*step(.62,vnoise(p*.04));c*=1.-cr*.22;
-      float wet=smoothstep(.35,.7,fbm(p*.07+3.));c*=mix(1.,.72,wet*uSnow);pRough=mix(.85,.16,wet*uSnow);
-      {float pud=smoothstep(.56,.66,fbm(p*.09+17.)+n2*.05);float w=uWet*(.6+.4*fbm(p*.05+9.));c*=mix(1.,.5,w);c*=mix(1.,.6,pud*uWet);pRough=min(pRough,mix(.85,.2,w));pRough=mix(pRough,.03,pud*uWet);pH*=1.-pud*uWet;pEnv=1.+w*2.2+pud*uWet*1.5;}
+      {float sp=h21(floor(p*38.));sp=mix(.5,sp,aa);c*=.8+.4*sp;c*=.85+.3*fbm(p*2.2);c+=vec3(.05,.048,.045)*step(.93,sp)*aa;
+       float tar=smoothstep(.035,.005,abs(fbm(p*.18+19.)-.5))*smoothstep(.4,.55,vnoise(p*.03+3.));c=mix(c,vec3(.03,.029,.028),tar*.9);
+       vec2 pc=floor(p/7.+vec2(fbm(p*.05)*.6));float ph=h21(pc+71.);float pm=step(.8,ph)*step(.25,fract(p.x/7.+fbm(p*.05)*.6))*step(.3,fract(p.y/7.+fbm(p*.05)*.6));c=mix(c,vec3(.085,.082,.08)*(.85+.3*n3),pm*.9);
+       float oil=smoothstep(.72,.9,vnoise(p*.55+33.))*smoothstep(.55,.75,vnoise(p*.05+8.));c*=1.-oil*.45;
+       pRough=.94-tar*.4-oil*.3-pm*.08;pEnv=.45+tar*.6;}
+      float wet=smoothstep(.35,.7,fbm(p*.07+3.));c*=mix(1.,.72,wet*uSnow);pRough=mix(pRough,.16,wet*uSnow);
+      {float pud=smoothstep(.56,.66,fbm(p*.09+17.)+n2*.05);float w=uWet*(.6+.4*fbm(p*.05+9.));c*=mix(1.,.5,w);c*=mix(1.,.6,pud*uWet);pRough=min(pRough,mix(.85,.2,w));pRough=mix(pRough,.03,pud*uWet);pH*=1.-pud*uWet;pEnv=.45+w*2.75+pud*uWet*1.5;}
       float sl=smoothstep(.62,.8,fbm(p*.6+11.))*uSnow;c=mix(c,vec3(.55,.55,.56)*(.8+.3*n3),sl*.55);}
-    else if(k<2.5){c=vec3(.3,.295,.285)*(.88+.16*fbm(p*.7))*(.95+.08*n3);if(fract(p.x/1.6)<.025||fract(p.y/1.6)<.025)c*=.78;pRough=.86;
+    else if(k<2.5){vec2 sl=floor(p/1.6);vec2 sf=fract(p/1.6);float sh=h21(sl+3.);c=vec3(.3,.295,.285)*(.88+.16*fbm(p*.7))*(.95+.08*n3)*(.9+.16*sh);c*=mix(vec3(1.),vec3(1.03,1.,.95),step(.7,h21(sl+9.)));
+      float jd=min(min(sf.x,1.-sf.x),min(sf.y,1.-sf.y));c*=mix(.62,1.,smoothstep(.0,.03,jd))*mix(.9,1.,smoothstep(.03,.14,jd));
+      float gum=step(.965,h21(floor(p*9.)))*aa;c*=1.-gum*.35;float stn=smoothstep(.62,.8,fbm(p*.5+sh*7.));c*=1.-stn*.12;
+      float ck=smoothstep(.012,0.,abs(fbm(p*.9+sl*3.)-.5))*step(.82,sh);c*=1.-ck*.4;pRough=.86;
       float s=smoothstep(.5,.72,fbm(p*.35+4.))*uSnow;c=mix(c,snow,s*.9);pRough=mix(pRough,.6,s);{float w=uWet*(.55+.45*fbm(p*.08+2.));c*=mix(1.,.6,w);pRough=mix(pRough,.42,w);float pud=smoothstep(.6,.68,fbm(p*.12+5.))*uWet;pRough=mix(pRough,.06,pud);c*=1.-pud*.25;pEnv=1.+w*.8+pud*2.;}}
     else if(k<3.5){c=grass*1.06;soft=true;}
     else if(k<4.5){c=mix(vec3(.14,.17,.07),vec3(.27,.2,.11),smoothstep(.4,.7,fbm(p*.3)))*(.85+.3*n3);soft=true;sAmt*=.85;}
@@ -136,6 +149,6 @@ export const GROUND = `    {float k=floor(vKind+.5);vec2 p=vWP.xz;vec3 c;float n
     else if(k<12.5){c=vec3(.42,.39,.35)*(.7+.5*vnoise(p*9.));pRough=1.;c=mix(c,snow,uSnow*.35*n2);}
     else if(k<13.5){c=vec3(.36,.355,.34)*(.9+.1*n2);if(fract(p.x*.5)<.04)c*=.9;pRough=.85;}
     else {c=vec3(.36,.355,.34)*(.9+.1*n2);pRough=.85;}
-    if(k>.5&&k<1.5)pH=(n3*.004+fbm(p*1.3)*.004)*(1.-uWet*smoothstep(.56,.66,fbm(p*.09+17.)));if(k>1.5&&k<2.5)pH=-(step(fract(p.x/1.6),.025)+step(fract(p.y/1.6),.025))*.006+n3*.002;
+    if(k>.5&&k<1.5)pH=(n3*.004+fbm(p*1.3)*.004)*(1.-uWet*smoothstep(.56,.66,fbm(p*.09+17.)));if(k>1.5&&k<2.5){vec2 sf2=fract(p/1.6);float jd2=min(min(sf2.x,1.-sf2.x),min(sf2.y,1.-sf2.y));pH=-(1.-smoothstep(0.,.03,jd2))*.008+n3*.002+(h21(floor(p/1.6))-.5)*.004;}
     if(soft){c=mix(c,snow,sAmt);pRough=mix(.97,.7,sAmt);pSpark=sAmt*step(.985,h21(floor(p*22.)));pH=fbm(p*.8)*.07*sAmt+n3*.004;}
     diffuseColor.rgb=c*.6;}`;
