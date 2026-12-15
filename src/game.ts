@@ -43,6 +43,7 @@ import { Stunts } from './world/stunts';
 import { Radio } from './core/radio';
 import { Exports } from './world/exports';
 import { Armored } from './world/armored';
+import { buildChute } from './player/parachute';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -156,6 +157,7 @@ export class Game {
     this.player = new Player(this.phys, this.home.x, this.groundY(this.home.x, this.home.z), this.home.z);
     this.player.yaw = this.homeYaw; this.cam.yaw = this.homeYaw; this.cam.pitch = 0.12;
     this.gfx.scene.add(this.player.avatar.root);
+    this.chuteG = buildChute(); this.chuteG.visible = false; this.player.avatar.root.add(this.chuteG);
     // people on the pavements, and street cred for driving close to things, like Ivaan's version
     this.roads = new Roads(this.streamer.streets);
     this.peds = new Peds({
@@ -347,6 +349,16 @@ export class Game {
     for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) for (const p of this.streetGrid.get(Math.floor(x / 100) + i + ',' + (Math.floor(z / 100) + j)) ?? []) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; best = p; } }
     return best;
   }
+  /** falling from high up (out of a helicopter or plane, off a roof): Space opens the parachute */
+  private parachute(P: Player) {
+    if (P.dead || this.ride || P.grounded) { P.chuteReady = false; if (P.dead) P.chute = 0; }
+    else { const f = P.feet(); P.chuteReady = P.airTime > 0.35 && P.vel.y < -3 && f.y - this.groundY(f.x, f.z) > 10; }
+    const open = P.chute > 0;
+    if (open !== this.chuteG.visible) { this.chuteG.visible = open; P.avatar.setWeapon(open ? null : weaponModel(this.weapon), open ? 'fists' : this.weapon); } // hands on the toggles
+    if (open) { const e = 1 - (1 - Math.min(1, P.chute / 0.8)) ** 3; this.chuteG.scale.set(0.15 + 0.85 * e, 0.25 + 0.75 * e, 0.15 + 0.85 * e); }
+    const t = open ? 'A D: steer the parachute · W: dive · S: flare to land softly' : P.chuteReady ? 'Space: open your parachute' : '';
+    if (t !== this.chuteHelp) { this.hud.help(t); this.chuteHelp = t; }
+  }
   /** where a person's feet are drawn: on top of the raised sidewalk paving where there is one */
   standY(x: number, z: number) { const y = this.groundY(x, z); return y + (Math.abs(y - this.streamer.terrain.height(x, z)) < 0.12 ? this.streamer.walkLift(x, z) : 0); }
   groundY(x: number, z: number) {
@@ -406,7 +418,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; races!: Races; stunts!: Stunts; armored!: Armored; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -495,6 +507,7 @@ export class Game {
     for (const v of this.vehicles.values()) v.render(alpha, this.gfx.nightness, dt, this.time);
     if (this.ride) this.rideTick(dt);
     else if (!this.car) {
+      this.parachute(P);
       const f = P.feet(); const g = this.streamer.terrain.height(f.x, f.z); const want = P.grounded && Math.abs(f.y - g) < 0.12 ? this.streamer.walkLift(f.x, f.z) : 0;
       P.lift += (want - P.lift) * Math.min(1, dt * 14); P.render(alpha, dt, this.aiming, -this.cam.pitch);
     }
@@ -512,7 +525,7 @@ export class Game {
     // ---- weapons
     this.fireT -= dt;
     if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.finishReload(); }
-    if (!this.car && !this.ride && !P.dead && I.enabled && I.locked && !this.waitGround) {
+    if (!this.car && !this.ride && !P.dead && !P.chute && I.enabled && I.locked && !this.waitGround) {
       const want = def.auto ? I.mouse.left : I.mouse.leftPressed;
       if (want && this.fireT <= 0 && this.reloadT <= 0) this.shoot(def);
     }
@@ -869,6 +882,7 @@ export class Game {
     const blocked = this.phys.ray({ x: v.pos().x, y: v.pos().y + 1, z: v.pos().z }, out.clone().sub(v.pos()).setY(0).normalize(), v.T.W / 2 + 0.8, groups(G.WORLD, G.WORLD | G.PROP), v.body);
     if (blocked) { out.copy(new THREE.Vector3(v.M.seat.x, 0, -side * (v.T.W / 2 + 0.7)).applyQuaternion(v.group.quaternion).add(v.pos())); }
     P.teleport(out.x, y, out.z); P.inVehicle = false; P.setCollide(true); P.yaw = v.yaw() + Math.PI / 2;
+    if (v.pos().y - this.groundY(v.pos().x, v.pos().z) > 6) { const lv = v.body.linvel(); P.vel.set(lv.x, Math.min(lv.y, 0), lv.z); } // bailing out in the air: keep the aircraft's speed
     this.cam.yaw = v.yaw() + Math.PI / 2; this.cam.pitch = 0.15;
     v.braking = false; this.car = null; this.audio.engine(false);
     this.player.avatar.setWeapon(weaponModel(this.weapon), this.weapon);

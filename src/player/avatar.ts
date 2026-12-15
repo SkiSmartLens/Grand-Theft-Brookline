@@ -236,7 +236,7 @@ export class Avatar {
   // reloads, punches, jumps and landings.
   hold: HoldDef = holdOf('fists');
   private phase = 0; private t = Math.random() * 10;
-  private W = { walk: 0, run: 0, air: 0, crouch: 0, aim: 0, ik: 0, guard: 0, swing: 0, step: 0 };
+  private W = { hang: 0, walk: 0, run: 0, air: 0, crouch: 0, aim: 0, ik: 0, guard: 0, swing: 0, step: 0 };
   private hipYaw = 0; private lastYaw: number | null = null; private yawRate = 0; private lastSpeed = 0; private accel = 0;
   private wasGrounded = true; private lastVy = 0; private landT = 9; private landAmt = 0;
   private rec = 0; private recV = 0; private hipT = 0; private pumpT = 9; private reloadT = 0; private reloadDur = 1;
@@ -255,7 +255,7 @@ export class Avatar {
 
   /** speed in m/s; vel (world, optional) lets the legs strafe and backpedal; vy for jumps and landings.
    *  pitch is where the player aims, positive up. */
-  animate(dt: number, speed: number, s: { grounded: boolean; aiming: boolean; pitch: number; seated?: boolean; crouch?: boolean; punch?: number; vel?: THREE.Vector3; vy?: number }) {
+  animate(dt: number, speed: number, s: { grounded: boolean; aiming: boolean; pitch: number; seated?: boolean; crouch?: boolean; punch?: number; vel?: THREE.Vector3; vy?: number; hang?: boolean }) {
     dt = Math.min(Math.max(dt, 1e-4), 0.1); this.t += dt;
     const k = 1 - Math.exp(-24 * dt), W = this.W, PI = Math.PI;
     const yaw = this.root.rotation.y; if (this.lastYaw === null) this.lastYaw = yaw;
@@ -278,6 +278,7 @@ export class Avatar {
     const f6 = 1 - Math.exp(-6 * dt), f12 = 1 - Math.exp(-12 * dt);
     W.walk += (sstep(0.12, 1.2, v) - W.walk) * f12;
     W.run += (sstep(2.6, 6.4, v) - W.run) * f6;
+    W.hang += ((s.hang ? 1 : 0) - W.hang) * (1 - Math.exp(-6 * dt));
     W.air += ((grounded ? 0 : 1) - W.air) * (1 - Math.exp(-(grounded ? 16 : 9) * dt));
     W.crouch += ((s.crouch ? 1 : 0) - W.crouch) * (1 - Math.exp(-9 * dt));
     this.accel += ((v - this.lastSpeed) / dt - this.accel) * (1 - Math.exp(-5 * dt)); this.lastSpeed = v;
@@ -317,6 +318,11 @@ export class Avatar {
       const [la, ra] = lead ? [a1, a2] : [a2, a1];
       tL = lerp(tL, la[0], W.air); kL = lerp(kL, la[1], W.air); fL = lerp(fL, 0.3 - 0.3 * r, W.air);
       tR = lerp(tR, ra[0], W.air); kR = lerp(kR, ra[1], W.air); fR = lerp(fR, 0.3 - 0.3 * r, W.air);
+    }
+    if (W.hang > 0.001) { // hanging in the harness: legs loose, one a little ahead of the other, toes down
+      const hg = W.hang, sway = 0.08 * Math.sin(this.t * 1.3);
+      tL = lerp(tL, -0.3 + sway, hg); kL = lerp(kL, 0.4, hg); fL = lerp(fL, 0.45, hg);
+      tR = lerp(tR, -0.08 - sway, hg); kR = lerp(kR, 0.25, hg); fR = lerp(fR, 0.4, hg);
     }
     const kl = 1 - Math.exp(-40 * dt); // legs follow the gait closely
     this.P(this.legL, tL, 0, 0.03 + 0.02 * W.walk, kl); this.P(this.legR, tR, 0, -0.03 - 0.02 * W.walk, kl);
@@ -380,12 +386,16 @@ export class Avatar {
       aRx = lerp(aRx, keys(q, [0, -0.3, 0.3, -2.5, 0.6, -1.35, 1, -0.4]), sw2); fRx = lerp(fRx, keys(q, [0, -0.4, 0.3, -1.7, 0.6, -0.15, 1, -0.4]), sw2);
       aRz = lerp(aRz, keys(q, [0, -0.1, 0.3, -0.75, 0.6, 0.8, 1, 0.1]), sw2); wRx = lerp(wRx, keys(q, [0, -0.4, 0.3, -0.6, 0.6, -0.1, 1, -0.4]), sw2);
     }
-    this.P(this.armL, aLx, 0, 0.07 + 0.06 * W.run + airUp + breathe, k); this.P(this.foreL, fLx, 0, 0, k); this.P(this.wristL, 0.12, 0, 0, k);
+    let aLz = 0.07 + 0.06 * W.run + airUp + breathe;
+    if (W.hang > 0.001) { // both hands up on the steering toggles
+      const hg = W.hang; aLx = lerp(aLx, -2.75, hg); aRx = lerp(aRx, -2.75, hg); fLx = lerp(fLx, -0.3, hg); fRx = lerp(fRx, -0.3, hg); aLz = lerp(aLz, 0.28, hg); aRz = lerp(aRz, -0.28, hg);
+    }
+    this.P(this.armL, aLx, 0, aLz, k); this.P(this.foreL, fLx, 0, 0, k); this.P(this.wristL, 0.12, 0, 0, k);
     this.P(this.armR, aRx, W.swing * -0.3, aRz, k); this.P(this.foreR, fRx, 0, 0, k); this.P(this.wristR, wRx, 0, 0, k);
 
     // ---- arms: IK onto the gun, the guard, or the bat
-    const ikR = gun ? (twoHand ? W.ik : W.aim) : W.guard;
-    const ikL = gun ? (twoHand ? W.ik : W.aim) : Math.max(W.guard, W.swing);
+    const ikR = (gun ? (twoHand ? W.ik : W.aim) : W.guard) * (1 - W.hang);
+    const ikL = (gun ? (twoHand ? W.ik : W.aim) : Math.max(W.guard, W.swing)) * (1 - W.hang);
     if (ikR < 0.002 && ikL < 0.002) return;
     const root = this.root; root.updateWorldMatrix(true, false); this.torso.updateWorldMatrix(true, false);
     const Qr = root.getWorldQuaternion(_qr);

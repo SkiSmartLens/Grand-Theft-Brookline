@@ -13,6 +13,8 @@ export class Player {
   vel = new THREE.Vector3(); yaw = 0; grounded = false; health = 100; armor = 0; dead = false;
   pos = new THREE.Vector3(); private prev = new THREE.Vector3(); private cur = new THREE.Vector3();
   crouch = false; inVehicle = false; airTime = 0; punchT = 0;
+  /** seconds the parachute has been open (0: closed); chuteReady is set by the game when high enough to open it */
+  chute = 0; chuteReady = false;
   readonly R = 0.32; readonly HH = 0.58;
 
   constructor(public phys: Physics, x: number, y: number, z: number) {
@@ -32,22 +34,33 @@ export class Player {
     const fx = Math.sin(inp.camYaw), fz = Math.cos(inp.camYaw);
     let mx = fx * inp.fwd - fz * inp.right, mz = fz * inp.fwd + fx * inp.right;
     const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; }
+    if (!this.grounded && inp.jump && !this.chute && this.chuteReady) this.chute = 1e-3;
+    if (this.chute > 0) {
+      // under the canopy: it flies forward on its own; A and D turn it, W dives faster, S flares to slow the fall
+      this.chute += h; this.airTime = 0;
+      this.yaw -= inp.right * 1.25 * h;
+      const fwd = 8.5 + inp.fwd * 4, sink = inp.fwd < 0 ? 2.8 : 4.8 + inp.fwd * 2.5;
+      this.vel.x = damp(this.vel.x, Math.sin(this.yaw) * fwd, 1.6, h); this.vel.z = damp(this.vel.z, Math.cos(this.yaw) * fwd, 1.6, h);
+      this.vel.y = damp(this.vel.y, -sink, 2.4, h);
+    } else {
     const k = this.grounded ? 12 : 2.5;
     this.vel.x = damp(this.vel.x, mx * speed * (inp.aiming ? 0.6 : 1), k, h);
     this.vel.z = damp(this.vel.z, mz * speed * (inp.aiming ? 0.6 : 1), k, h);
     if (this.grounded && inp.jump) { this.vel.y = 5.6; this.grounded = false; }
     this.vel.y -= 18 * h; if (this.vel.y < -40) this.vel.y = -40;
+    }
     const want = { x: this.vel.x * h, y: this.vel.y * h, z: this.vel.z * h };
     this.cc.computeColliderMovement(this.collider, want, undefined, groups(G.PLAYER, G.WORLD | G.VEH | G.PROP));
     const mv = this.cc.computedMovement(); const was = this.grounded;
     this.grounded = this.cc.computedGrounded();
+    if (this.grounded && this.chute > 0) this.chute = 0; // landed: the canopy comes down
     if (this.grounded && this.vel.y < 0) { if (!was && this.airTime > 0.9) this.hurt(Math.min(100, (this.airTime - 0.9) * 90)); this.vel.y = -1; this.airTime = 0; } else this.airTime += h;
     if (mv.y > want.y + 1e-4 && this.vel.y > 0 && Math.abs(mv.y) < 1e-3) this.vel.y = 0; // head bump
     const t = this.body.translation();
     this.body.setNextKinematicTranslation({ x: t.x + mv.x, y: t.y + mv.y, z: t.z + mv.z });
     this.cur.set(t.x + mv.x, t.y + mv.y, t.z + mv.z);
     // facing: movement direction, or the camera while aiming
-    const target = inp.aiming ? inp.camYaw : l > 0.1 ? Math.atan2(mx, mz) : this.yaw;
+    const target = this.chute > 0 ? this.yaw : inp.aiming ? inp.camYaw : l > 0.1 ? Math.atan2(mx, mz) : this.yaw;
     this.yaw += angDiff(this.yaw, target) * (1 - Math.exp(-(inp.aiming ? 25 : 10) * h));
     this.crouch = inp.crouch;
     if (this.punchT > 0) this.punchT -= h;
@@ -72,7 +85,7 @@ export class Player {
     this.avatar.root.position.set(this.pos.x, this.pos.y - this.HH - this.R + this.lift, this.pos.z);
     this.avatar.root.rotation.y = this.yaw;
     const sp = Math.hypot(this.vel.x, this.vel.z);
-    this.avatar.animate(dt, sp, { grounded: this.grounded || this.airTime < 0.15, aiming, pitch, crouch: this.crouch, punch: this.punchT, vel: this.vel, vy: this.vel.y });
+    this.avatar.animate(dt, sp, { grounded: this.grounded || this.airTime < 0.15, aiming, pitch, crouch: this.crouch, punch: this.punchT, vel: this.vel, vy: this.vel.y, hang: this.chute > 0 });
   }
   feet() { return new THREE.Vector3(this.pos.x, this.pos.y - this.HH - this.R, this.pos.z); }
   eye() { return new THREE.Vector3(this.pos.x, this.pos.y + 0.6 - (this.crouch ? 0.3 : 0), this.pos.z); }
