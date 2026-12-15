@@ -24,7 +24,7 @@ interface Driver {
   cop?: boolean; out?: boolean; hpSeen?: number; losT?: number; los?: boolean;
 }
 
-const TYPES = ['taxi', 'taxi', 'sedan', 'sedan', 'hatch', 'hatch', 'wagon', 'hybrid', 'hybrid', 'suv', 'suv', 'pickup', 'share', 'antique', 'roadster', 'sports', 'muscle', 'bike', 'bike'];
+const TYPES = ['taxi', 'taxi', 'sedan', 'sedan', 'hatch', 'hatch', 'wagon', 'hybrid', 'hybrid', 'suv', 'suv', 'pickup', 'share', 'antique', 'roadster', 'sports', 'muscle', 'bike', 'bike', 'ambulance'];
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 const drivable = (e: Edge) => e.cls >= 1 && e.hw >= 2.2 && e.len > 3;
 

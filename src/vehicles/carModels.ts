@@ -27,6 +27,7 @@ export const CAR_TYPES: CarType[] = [
   { id: 'taxi', n: 'Brookline Cab', L: 4.8, W: 1.86, H: 1.47, max: 54, acc: 9.5, grip: 7.2, mass: 1500, shape: 'taxi', drive: 'fwd', cols: ['#f2c230'] },
   { id: 'heli', n: 'Helicopter', L: 4.0, W: 1.75, H: 2.3, max: 46, acc: 9, grip: 7, mass: 1300, shape: 'heli', drive: 'awd', cols: ['#ffffff'] },
   { id: 'bike', n: 'Street Bike', L: 2.1, W: 0.78, H: 1.25, max: 72, acc: 15, grip: 8.5, mass: 260, shape: 'bike', drive: 'rwd', cols: ['#c41e1e', '#1d4fc4', '#f2c230', '#1b1c1f', '#e8e8e8', '#2f9e4a'] },
+  { id: 'ambulance', n: 'Ambulance', L: 6.2, W: 2.25, H: 2.75, max: 46, acc: 8.5, grip: 6.4, mass: 3800, shape: 'ambulance', drive: 'rwd', cols: ['#f4f4f1'] },
   { id: 'armored', n: 'Armored Cash Truck', L: 6.4, W: 2.3, H: 2.75, max: 38, acc: 6.5, grip: 6.2, mass: 6500, shape: 'armored', drive: 'rwd', cols: ['#dcdedf', '#40464d'] },
 ];
 export const TYPE_BY_ID: Record<string, number> = Object.fromEntries(CAR_TYPES.map((t, i) => [t.id, i]));
@@ -86,6 +87,7 @@ export function buildCarModel(T: CarType): CarModel {
     return finish(T, { paint, glass, trim, inter, head, tail, wr, wf, wb, wz: Wd / 2 - 0.16, hl, belt: 1, seams: [], seat: new THREE.Vector3(-0.2, 1.1, 0.3) });
   }
   if (s === 'armored') return armoredModel(T);
+  if (s === 'ambulance') return ambulanceModel(T);
   // lower body side profile with wheel arches
   const sh = new THREE.Shape(); sh.moveTo(-hl + 0.2, gc);
   sh.lineTo(wb - ar, gc); sh.absarc(wb, wr, ar, Math.PI, 0, true); sh.lineTo(wb + ar, gc); sh.lineTo(wf - ar, gc); sh.absarc(wf, wr, ar, Math.PI, 0, true); sh.lineTo(wf + ar, gc);
@@ -209,6 +211,84 @@ function armoredModel(T: CarType): CarModel {
   }
   addInterior(inter, cx0 + 0.7, top, Wd, cx1 - 0.1);
   return finish(T, { paint, glass, trim, inter, head, tail, wr, wf, wb, wz: Wd / 2 - 0.2, hl, belt: top, seams: [cx1 - 1.25], seat: new THREE.Vector3(cx0 + 0.75, 1.42, 0.45) });
+}
+
+/** a box ambulance: a van cab with a tall white patient box behind it, a red stripe and blue stars of life,
+ *  side and rear windows, grab rails, red and white light bars that flash with the siren, and back doors */
+function ambulanceModel(T: CarType): CarModel {
+  const L = T.L, Wd = T.W, H = T.H, hl = L / 2; const wr = 0.42, ar = wr + 0.08, wf = hl - 1.0, wb = -hl + 1.45, gc = 0.46, top = 1.32;
+  const DK = [0.045, 0.045, 0.05], CH = [0.75, 0.76, 0.78], RB = [0.06, 0.06, 0.065], P1 = [1, 1, 1], RED = [0.78, 0.06, 0.06], BLUE = [0.05, 0.25, 0.75], GREY = [0.55, 0.56, 0.58];
+  const paint: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], trim: THREE.BufferGeometry[] = [], inter: THREE.BufferGeometry[] = [], head: THREE.BufferGeometry[] = [], tail: THREE.BufferGeometry[] = [];
+  // lower body with both wheel arches and a sloped van nose
+  const sh = new THREE.Shape(); sh.moveTo(-hl, gc);
+  sh.lineTo(wb - ar, gc); sh.absarc(wb, wr, ar, Math.PI, 0, true); sh.lineTo(wb + ar, gc); sh.lineTo(wf - ar, gc); sh.absarc(wf, wr, ar, Math.PI, 0, true); sh.lineTo(wf + ar, gc);
+  sh.lineTo(hl - 0.15, gc); sh.quadraticCurveTo(hl, gc, hl, gc + 0.2); sh.lineTo(hl - 0.05, top - 0.12); sh.quadraticCurveTo(hl - 0.08, top, hl - 0.3, top + 0.02); sh.lineTo(-hl, top); sh.closePath();
+  paint.push(vc(extrudeSide(sh, Wd - 0.1, 0.06), P1));
+  for (const x of [wf, wb]) trim.push(vc(new THREE.CylinderGeometry(ar - 0.01, ar - 0.01, Wd - 0.2, 18, 1, true, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(x, wr, 0), [0.03, 0.03, 0.03]));
+  // van cab: big windscreen, door windows
+  const cx0 = hl - 1.95, cx1 = hl - 0.55; const cab = new THREE.Shape();
+  cab.moveTo(cx0, top - 0.02); cab.lineTo(cx1 + 0.25, top - 0.02); cab.lineTo(cx1 - 0.25, 2.3); cab.quadraticCurveTo(cx1 - 0.3, 2.38, cx1 - 0.45, 2.38); cab.lineTo(cx0, 2.38); cab.closePath();
+  paint.push(vc(tumble(extrudeSide(cab, Wd - 0.16, 0.06), top, 2.38, 0.08), P1));
+  const ws = new THREE.BoxGeometry(0.05, 0.86, Wd - 0.42); ws.rotateZ(Math.atan2(0.5, 0.98)); ws.translate(cx1 + 0.02, 1.82, 0); glass.push(vc(ws, DK));
+  for (const z of [1, -1]) {
+    const dw = new THREE.Shape(); dw.moveTo(cx0 + 0.15, top + 0.12); dw.lineTo(cx1 + 0.05, top + 0.12); dw.lineTo(cx1 - 0.32, 2.22); dw.lineTo(cx0 + 0.15, 2.22); dw.closePath();
+    const g = new THREE.ExtrudeGeometry(dw, { depth: 0.012, bevelEnabled: false }); g.translate(0, 0, z * (Wd / 2 - 0.07) - 0.006); glass.push(vc(g, DK));
+    trim.push(boxG(0.03, 1.0, 0.02, cx0 + 0.05, 1.5, z * (Wd / 2 - 0.07), DK), boxG(0.16, 0.04, 0.03, cx0 + 0.25, 1.45, z * (Wd / 2 - 0.06), CH));
+    trim.push(boxG(0.08, 0.34, 0.2, cx1 - 0.1, 1.95, z * (Wd / 2 + 0.06), DK), boxG(0.05, 0.05, 0.22, cx1 - 0.1, 1.95, z * (Wd / 2 - 0.04), DK)); // mirrors
+  }
+  // the patient box, wider and taller than the cab
+  const bl = cx0 - 0.05 + hl, bx = (cx0 - 0.05 - hl) / 2;
+  paint.push(vc(tumble(new THREE.BoxGeometry(bl, H - top + 0.02, Wd).translate(bx, (H + top) / 2 - 0.01, 0), H - 0.1, H + 0.01, 0.03), P1));
+  paint.push(boxG(0.18, H - 2.3, Wd - 0.1, cx0 + 0.04, (H + 2.38) / 2, 0, P1)); // cab-over shroud joins the cab roof to the box
+  // red stripe the length of the body, a thin one above it, and the star of life on both sides, the roof and the back
+  trim.push(boxG(L - 0.2, 0.24, Wd + 0.016, -0.08, 1.05, 0, RED), boxG(bl - 0.1, 0.06, Wd + 0.016, bx, H - 0.25, 0, RED));
+  const star = (x: number, y: number, z: number, r: number, face: 'z' | 'x' | 'y') => {
+    for (let i = 0; i < 3; i++) {
+      const g = new THREE.BoxGeometry(r * 0.42, r * 2, 0.012); g.rotateZ((i * Math.PI) / 3);
+      if (face === 'x') g.rotateY(Math.PI / 2); if (face === 'y') g.rotateX(Math.PI / 2);
+      g.translate(x, y, z); trim.push(vc(g, BLUE));
+    }
+    const sn = new THREE.CylinderGeometry(0.012, 0.012, r * 1.4, 6); if (face === 'x') sn.rotateY(Math.PI / 2); if (face === 'y') sn.rotateX(Math.PI / 2);
+    sn.translate(x + (face === 'x' ? -0.004 : 0), y, z + (face === 'z' ? Math.sign(z) * 0.006 : 0)); trim.push(vc(sn, P1));
+  };
+  for (const z of [1, -1]) {
+    star(-0.95, 1.85, z * (Wd / 2 + 0.01), 0.34, 'z');
+    glass.push(boxG(0.5, 0.42, 0.02, -hl + 0.9, 1.95, z * (Wd / 2 + 0.004), DK)); trim.push(boxG(0.56, 0.48, 0.012, -hl + 0.9, 1.95, z * (Wd / 2 + 0.001), GREY));
+    // side door of the box with a window and handle, compartments
+    trim.push(boxG(0.02, H - top - 0.25, 0.02, 0.0, (H + top) / 2, z * (Wd / 2 + 0.004), DK), boxG(0.02, H - top - 0.25, 0.02, -0.85 + 1.75, (H + top) / 2, z * (Wd / 2 + 0.004), DK));
+    for (const x of [-hl + 0.4, -hl + 1.4]) trim.push(boxG(0.012, 0.8, 0.012, x, 0.85, z * (Wd / 2 + 0.004), GREY));
+    trim.push(boxG(0.12, 0.08, 0.1, -hl + 0.2, H - 0.12, z * (Wd / 2 - 0.05), [1.4, 0.3, 0.2])); // corner flashers
+    trim.push(boxG(0.1, 0.06, 0.04, -hl + 0.3, 0.85, z * (Wd / 2 + 0.01), [0.9, 0.5, 0.1]));
+  }
+  star(-hl - 0.012, 1.95, 0, 0.26, 'x'); star(bx, H + 0.03, 0, 0.42, 'y');
+  // rear double doors with windows and grab rails
+  trim.push(boxG(0.03, H - top - 0.1, 0.025, -hl - 0.012, (H + top) / 2 - 0.05, 0, DK));
+  for (const z of [1, -1]) {
+    glass.push(boxG(0.02, 0.45, 0.62, -hl - 0.016, 2.15, z * 0.48, DK));
+    trim.push(vc(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 8).translate(-hl - 0.06, 1.7, z * (Wd / 2 - 0.1)), CH));
+    trim.push(boxG(0.04, 0.05, 0.18, -hl - 0.03, 1.55, z * 0.16, CH));
+  }
+  // light bars: on the cab roof front and above the back doors; red and white, flashing with the siren
+  const lb: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) lb.push(clean(boxG(0.22, 0.12, 0.42, cx0 + 0.02, H - 0.02, -Wd / 2 + 0.33 + i * ((Wd - 0.66) / 3), i % 3 ? [1, 1, 1] : [1, 0.05, 0.05])));
+  for (const z of [1, -1]) lb.push(clean(boxG(0.06, 0.14, 0.3, -hl - 0.02, H - 0.15, z * 0.55, [1, 0.05, 0.05])), clean(boxG(0.06, 0.12, 0.2, hl + 0.012, 1.18, z * 0.45, [1, 0.05, 0.05])));
+  const bar = mergeGeometries(lb)!;
+  // roof gear: AC unit, vents
+  trim.push(boxG(0.9, 0.22, 0.9, -1.2, H + 0.11, 0, GREY), boxG(0.4, 0.08, 0.4, -2.3, H + 0.04, 0.5, GREY));
+  // bumpers, grille, step
+  trim.push(boxG(0.22, 0.26, Wd + 0.02, hl + 0.06, 0.6, 0, RB), boxG(0.3, 0.2, Wd - 0.1, -hl - 0.1, 0.56, 0, RB), boxG(0.32, 0.05, Wd - 0.6, -hl - 0.18, 0.46, 0, GREY));
+  trim.push(boxG(0.04, 0.32, Wd * 0.55, hl + 0.005, 0.92, 0, [0.02, 0.02, 0.025]));
+  for (let i = 0; i < 4; i++) trim.push(boxG(0.045, 0.025, Wd * 0.53, hl + 0.01, 0.8 + i * 0.08, 0, CH));
+  trim.push(boxG(0.02, 0.12, 0.38, hl + 0.18, 0.6, 0, [1.3, 1.3, 1.25]), boxG(0.02, 0.12, 0.38, -hl - 0.25, 0.72, 0, [1.3, 1.3, 1.25]));
+  trim.push(boxG(wf - wb - 2 * ar - 0.1, 0.1, Wd - 0.08, (wf + wb) / 2, gc + 0.05, 0, DK));
+  for (const z of [1, -1]) {
+    trim.push(boxG(0.03, 0.2, 0.36, hl + 0.005, 1.12, z * (Wd / 2 - 0.3), DK)); head.push(boxG(0.04, 0.15, 0.3, hl + 0.02, 1.12, z * (Wd / 2 - 0.3), [1, 1, 1]));
+    tail.push(boxG(0.04, 0.3, 0.14, -hl - 0.01, 1.0, z * (Wd / 2 - 0.16), [1, 1, 1]));
+  }
+  addInterior(inter, cx0 + 0.65, top, Wd - 0.1, cx1 - 0.05);
+  // stretcher in the back, seen through the rear windows
+  inter.push(boxG(1.9, 0.08, 0.6, -hl + 1.35, 1.25, 0.25, [0.85, 0.85, 0.82]), boxG(0.4, 0.12, 0.55, -hl + 0.6, 1.33, 0.25, [0.9, 0.9, 0.88]));
+  return finish(T, { paint, glass, trim, inter, head, tail, bar, wr, wf, wb, wz: Wd / 2 - 0.2, hl, belt: top, seams: [cx0 + 0.05], seat: new THREE.Vector3(cx0 + 0.7, 1.3, 0.45) });
 }
 
 function addInterior(inter: THREE.BufferGeometry[], mid: number, belt: number, Wd: number, xW: number) {

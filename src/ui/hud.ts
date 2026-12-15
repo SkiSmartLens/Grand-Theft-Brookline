@@ -17,7 +17,7 @@ export class Hud {
       <canvas id="hud-mini" width="220" height="220"></canvas>
       <div id="hud-speed"><b id="hud-kmh">0</b><span>mph</span><div id="hud-nitro"><b></b></div></div>
       <div id="hud-cross"></div><div id="hud-scope"></div><div id="hud-hit"></div><div id="hud-combo"></div><div id="hud-banner"></div><div id="hud-pops"></div>
-      <div id="hud-toasts"></div><div id="hud-help"></div>
+      <div id="hud-toasts"></div><div id="hud-help"></div><div id="hud-mission"><b></b><span></span><i></i></div>
       <div id="hud-chat"><div id="hud-chatlog"></div><input id="hud-chatin" maxlength="160" placeholder="Say something (Enter to send, Esc to cancel)"></div>
       <div id="hud-net"></div><div id="hud-fps"></div>
       <canvas id="hud-big" class="hidden"></canvas><div id="hud-keys"></div><button id="hud-fs" title="Full screen (O)">⛶</button>
@@ -34,6 +34,13 @@ export class Hud {
   closeChat() { this.chatting = false; this.el.querySelector('#hud-chat')!.classList.remove('open'); this.chatIn.blur(); }
   chat(from: string, text: string) { const d = document.createElement('div'); d.innerHTML = `<b></b> <span></span>`; d.querySelector('b')!.textContent = from + ':'; d.querySelector('span')!.textContent = text; this.chatLog.appendChild(d); while (this.chatLog.children.length > 8) this.chatLog.firstChild!.remove(); setTimeout(() => d.classList.add('old'), 12000); }
   toast(t: string, kind = '') { const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = t; this.toasts.appendChild(d); setTimeout(() => d.classList.add('out'), 3800); setTimeout(() => d.remove(), 4400); while (this.toasts.children.length > 5) this.toasts.firstChild!.remove(); }
+  /** the mission timer at the top of the screen, or null to hide it */
+  private misKey = '';
+  mission(m: { title: string; time: string; sub: string; warn?: boolean } | null) {
+    const k = m ? m.title + m.time + m.sub + (m.warn ? 1 : 0) : ''; if (k === this.misKey) return; this.misKey = k;
+    const el = this.el.querySelector('#hud-mission') as HTMLElement; el.className = m ? 'on' + (m.warn ? ' warn' : '') : '';
+    if (m) { el.querySelector('b')!.textContent = m.title; el.querySelector('span')!.textContent = m.time; el.querySelector('i')!.textContent = m.sub; }
+  }
   help(t: string) { (this.el.querySelector('#hud-help') as HTMLElement).textContent = t; }
   /** street-cred style pop on the right: "NEAR MISS x3" */
   pop(t: string, kind = '') { const box = this.el.querySelector('#hud-pops') as HTMLElement; const d = document.createElement('div'); d.className = 'pop ' + kind; d.textContent = t; box.appendChild(d); setTimeout(() => d.remove(), 1500); while (box.children.length > 4) box.firstChild!.remove(); }
