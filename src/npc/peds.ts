@@ -23,6 +23,8 @@ export interface PedHost {
   onCloseCall(): void;
   /** the player hit someone (shot, punched or ran over) */
   onHit(killed: boolean): void;
+  /** the player held someone up at gunpoint and took their wallet */
+  onMug?(at: THREE.Vector3): void;
   /** the player hurt or killed someone (for the wanted level) */
   onCrime?(kind: 'hurt' | 'kill' | 'hurtCop' | 'killCop', at: THREE.Vector3): void;
   /** who police officers go after: null when nobody is wanted */
@@ -40,6 +42,8 @@ const SHOUTS = ['Watch it!', 'Hey!!', 'Are you crazy?!', 'Slow down!', 'Whoa!', 
 const JACKED = ['Hey! My car!', 'Not again!', 'Somebody call 911!', 'Take it, take it!', 'I just washed that!'];
 const SCREAMS = ['Run!', 'Help!', 'Aaah!', 'Call the cops!', 'He has a gun!', 'Get down!'];
 const COP_SHOUTS = ['Police! Freeze!', 'Drop the weapon!', 'Get on the ground!', 'Hands where I can see them!', 'Stop right there!'];
+const HANDS = ['Don\'t shoot!', 'Whoa, whoa!', 'Okay, okay!', 'Please, no!', 'I have kids!'];
+const MUGGED = ['Take it, just take it!', 'Here, my wallet!', 'That is all I have!', 'Take it and go!'];
 const OUCH = ['Ow!', 'Ouch!', 'Hey!', 'What the…'];
 
 interface Variant { geo: THREE.BufferGeometry; boneInv: THREE.Matrix4[]; rig: THREE.Object3D; height: number }
@@ -48,10 +52,12 @@ interface Ped {
   root: THREE.Group; av: Avatar; sk: THREE.SkinnedMesh; col: RAPIER.Collider;
   pos: THREE.Vector3; vel: THREE.Vector3; yaw: number; spd: number; walk: number;
   edge: number; u: number; dir: 1 | -1; side: 1 | -1; off: number;
-  state: 'walk' | 'flee' | 'dive' | 'down' | 'cop'; t: number; hp: number; seed: number; cop: boolean; fireT: number; aim: number; losT: number; los: boolean;
+  state: 'walk' | 'flee' | 'dive' | 'down' | 'cop' | 'hands'; t: number; hp: number; seed: number; cop: boolean; fireT: number; aim: number; losT: number; los: boolean;
   fleeT: number; dive: THREE.Vector3; shoutCD: number; checkT: number; gy: number; gyT: number;
   fall: number; fallDir: number; downT: number; spin: number; nearCar: Vehicle | null; nearT: number; stopT: number; rollT: number; drop: number;
   bubble: THREE.Sprite | null; bubbleT: number; blood: THREE.Mesh | null;
+  /** held up at gunpoint: how long they have been aimed at, when the gun last pointed at them, whether they already handed over the wallet */
+  aimT: number; heldT: number; robbed: boolean;
 }
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _s = new THREE.Vector3();
@@ -156,7 +162,7 @@ export class Peds {
     const col = this.H.phys.world.createCollider(RAPIER.ColliderDesc.capsule(0.55, 0.3).setTranslation(x, y + 0.9, z).setCollisionGroups(groups(G.PED, G.WORLD)));
     const p: Ped = { root, av, sk, col, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(), yaw: 0, spd: R(1.15, 1.6), walk: 0, edge, u, dir, side, off,
       state: 'walk', t: 0, hp: 60, seed: Math.random(), fleeT: 0, dive: new THREE.Vector3(), shoutCD: 0, checkT: Math.random() * 0.4, gy: y, gyT: 0,
-      fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null, cop: false, fireT: R(0.8, 1.6), aim: 0, losT: 0, los: false };
+      fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null, cop: false, fireT: R(0.8, 1.6), aim: 0, losT: 0, los: false, aimT: 0, heldT: 0, robbed: false };
     this.at(edge, u, dir, off * side, _v); p.yaw = this.at(edge, Math.min(this.edges[edge].len, u + 1), dir, off * side, _w); p.yaw = Math.atan2(_w.x - _v.x, _w.z - _v.z) || p.yaw;
     this.byCollider.set(col.handle, p); this.list.push(p); return p;
   }
@@ -232,6 +238,31 @@ export class Peds {
   }
 
   /** gunfire, an explosion or a crash: people nearby run */
+  /** the player points a gun: the person in the line of fire puts their hands up, and hands over their wallet if you keep it on them */
+  threaten(from: THREE.Vector3, dir: THREE.Vector3, dt: number) {
+    let best: Ped | null = null, bd = 16;
+    for (const p of this.list) {
+      if (p.cop || (p.state !== 'walk' && p.state !== 'hands')) continue;
+      // the aim line passes through their body: within a hand's width of them sideways, between the knees and the top of the head
+      const dx = p.pos.x - from.x, dz = p.pos.z - from.z; const hl = Math.hypot(dir.x, dir.z); if (hl < 0.2) continue;
+      const t = (dx * dir.x + dz * dir.z) / (hl * hl); if (t < 0.5 || t > bd) continue;
+      const lx = dx - dir.x * t, lz = dz - dir.z * t; if (lx * lx + lz * lz > 0.75 * 0.75) continue;
+      const y = from.y + dir.y * t - p.pos.y; if (y < 0.3 || y > 2.1) continue;
+      best = p; bd = t;
+    }
+    if (!best) return null;
+    const p = best;
+    if (p.state !== 'hands') { p.state = 'hands'; p.aimT = 0; this.say(p, pick(HANDS)); }
+    p.heldT = 0; p.dive.set(from.x, 0, from.z); p.aimT += dt;
+    if (!p.robbed && p.aimT > 1.6) {
+      p.robbed = true; this.say(p, pick(MUGGED));
+      const yaw = Math.atan2(from.x - p.pos.x, from.z - p.pos.z);
+      this.H.onDrop(p.pos.x + Math.sin(yaw) * 0.8, p.pos.y, p.pos.z + Math.cos(yaw) * 0.8, Math.round(R(25, 140)));
+      this.H.onMug?.(p.pos);
+    }
+    return p.pos;
+  }
+
   panic(at: THREE.Vector3, r: number) {
     for (const p of this.list) { if (p.state === 'down' || p.cop) continue; if (p.pos.distanceToSquared(at) < r * r) { if (p.state !== 'flee' && Math.random() < 0.35) this.say(p, pick(SCREAMS)); p.state = 'flee'; p.fleeT = R(7, 11); p.spd = R(4.6, 5.6); p.vel.set(p.pos.x - at.x, 0, p.pos.z - at.z).normalize(); } }
   }
@@ -313,6 +344,10 @@ export class Peds {
       if (p.state === 'dive') {
         p.t -= dt; const k = Math.max(0, p.t / 0.42); this.move(p, p.dive.x * k * dt, p.dive.z * k * dt); speed = 6 * k;
         if (p.t <= 0) { if (p.cop) p.state = 'cop'; else { p.state = 'flee'; p.fleeT = R(4, 7); p.spd = R(4.6, 5.4); p.vel.copy(p.dive).normalize(); } }
+      } else if (p.state === 'hands') {
+        // frozen with their hands up, facing the gun; once it stops pointing at them they run
+        p.heldT += dt; const want = Math.atan2(p.dive.x - p.pos.x, p.dive.z - p.pos.z); p.yaw += angDiff(want, p.yaw) * Math.min(1, dt * 6);
+        if (p.heldT > (p.robbed ? 0.6 : 1.4)) { p.state = 'flee'; p.fleeT = R(8, 12); p.spd = R(4.8, 5.6); p.vel.set(p.pos.x - p.dive.x, 0, p.pos.z - p.dive.z).normalize(); if (!p.robbed || Math.random() < 0.5) this.say(p, pick(SCREAMS)); }
       } else if (p.state === 'cop') {
         speed = this.copThink(p, dt);
       } else if (p.state === 'flee') {
@@ -350,7 +385,7 @@ export class Peds {
       p.t += dt;
       if (!far || (this.time * 10 + p.seed * 10) % 3 < 1) {
         _f.set(Math.sin(p.yaw) * p.walk, 0, Math.cos(p.yaw) * p.walk);
-        p.av.animate(far ? dt * 3 : dt, p.walk, { grounded: true, aiming: p.state === 'cop' && p.aim > 0, pitch: p.state === 'cop' ? p.aim : 0, vel: _f, vy: 0, crouch: p.state === 'dive' });
+        p.av.animate(far ? dt * 3 : dt, p.walk, { grounded: true, aiming: p.state === 'cop' && p.aim > 0, pitch: p.state === 'cop' ? p.aim : 0, vel: _f, vy: 0, crouch: p.state === 'dive', hands: p.state === 'hands' });
       }
       p.sk.castShadow = !far;
     }

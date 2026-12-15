@@ -169,6 +169,7 @@ export class Game {
       onCloseCall: () => this.cred.add('CLOSE CALL', undefined, 10 * (this.cred.combo + 1)),
       onHit: (killed) => { this.hud.hitMarker(); if (this.car && killed) this.cred.add('HIT'); },
       onCrime: (kind, at) => this.police?.crime(kind, at),
+      onMug: (at) => { this.police?.crime('robSeen', at); this.hud.toast('Mugging: the wallet is on the ground. Grab it before the police show up.', 'good'); },
       copTarget: () => { const P = this.player; if (!this.police || this.police.level === 0 || P.dead || this.bustedT > 0 || this.robbery?.inside) return null; return { pos: this.car ? this.car.pos() : P.feet(), inCar: !!this.car, shoot: this.police.level >= 2 }; },
       copShoot: (from, to, hit) => this.copShot(from, to, hit),
       gunModel: () => weaponModel('pistol'),
@@ -500,6 +501,8 @@ export class Game {
       });
     } else if (this.car) { const p = this.car.body.translation(); this.car.body.setTranslation({ x: p.x, y: Math.max(p.y, this.streamer.terrain.height(p.x, p.z) + 0.6), z: p.z }, true); this.car.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
     const alpha = this.phys.alpha;
+    // aiming a gun at someone on the street holds them up
+    if (this.aiming && !this.car && !this.ride && !P.dead && !this.robbery.inside) this.peds.threaten(this.gfx.camera.position, this.cam.aimDir(_mugDir), dt);
 
     // ---- car state, crashes, stunts
     if (this.car) {
@@ -1106,6 +1109,7 @@ export class Game {
   }
 }
 
+const _mugDir = new THREE.Vector3();
 const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', sports: 'Sports coupe', muscle: 'Muscle car', tank: 'Tank', plane: 'Light aircraft', taxi: 'Taxi' };
 function carLabel(id: string) { return LABELS[id] ?? id; }
 function v3(v: THREE.Vector3): [number, number, number] { return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; }

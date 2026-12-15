@@ -236,7 +236,7 @@ export class Avatar {
   // reloads, punches, jumps and landings.
   hold: HoldDef = holdOf('fists');
   private phase = 0; private t = Math.random() * 10;
-  private W = { hang: 0, walk: 0, run: 0, air: 0, crouch: 0, aim: 0, ik: 0, guard: 0, swing: 0, step: 0 };
+  private W = { hang: 0, hands: 0, walk: 0, run: 0, air: 0, crouch: 0, aim: 0, ik: 0, guard: 0, swing: 0, step: 0 };
   private hipYaw = 0; private lastYaw: number | null = null; private yawRate = 0; private lastSpeed = 0; private accel = 0;
   private wasGrounded = true; private lastVy = 0; private landT = 9; private landAmt = 0;
   private rec = 0; private recV = 0; private hipT = 0; private pumpT = 9; private reloadT = 0; private reloadDur = 1;
@@ -255,7 +255,7 @@ export class Avatar {
 
   /** speed in m/s; vel (world, optional) lets the legs strafe and backpedal; vy for jumps and landings.
    *  pitch is where the player aims, positive up. */
-  animate(dt: number, speed: number, s: { grounded: boolean; aiming: boolean; pitch: number; seated?: boolean; crouch?: boolean; punch?: number; vel?: THREE.Vector3; vy?: number; hang?: boolean }) {
+  animate(dt: number, speed: number, s: { grounded: boolean; aiming: boolean; pitch: number; seated?: boolean; crouch?: boolean; punch?: number; vel?: THREE.Vector3; vy?: number; hang?: boolean; hands?: boolean }) {
     dt = Math.min(Math.max(dt, 1e-4), 0.1); this.t += dt;
     const k = 1 - Math.exp(-24 * dt), W = this.W, PI = Math.PI;
     const yaw = this.root.rotation.y; if (this.lastYaw === null) this.lastYaw = yaw;
@@ -279,6 +279,7 @@ export class Avatar {
     W.walk += (sstep(0.12, 1.2, v) - W.walk) * f12;
     W.run += (sstep(2.6, 6.4, v) - W.run) * f6;
     W.hang += ((s.hang ? 1 : 0) - W.hang) * (1 - Math.exp(-6 * dt));
+    W.hands += ((s.hands ? 1 : 0) - W.hands) * (1 - Math.exp(-9 * dt));
     W.air += ((grounded ? 0 : 1) - W.air) * (1 - Math.exp(-(grounded ? 16 : 9) * dt));
     W.crouch += ((s.crouch ? 1 : 0) - W.crouch) * (1 - Math.exp(-9 * dt));
     this.accel += ((v - this.lastSpeed) / dt - this.accel) * (1 - Math.exp(-5 * dt)); this.lastSpeed = v;
@@ -390,12 +391,18 @@ export class Avatar {
     if (W.hang > 0.001) { // both hands up on the steering toggles
       const hg = W.hang; aLx = lerp(aLx, -2.75, hg); aRx = lerp(aRx, -2.75, hg); fLx = lerp(fLx, -0.3, hg); fRx = lerp(fRx, -0.3, hg); aLz = lerp(aLz, 0.28, hg); aRz = lerp(aRz, -0.28, hg);
     }
-    this.P(this.armL, aLx, 0, aLz, k); this.P(this.foreL, fLx, 0, 0, k); this.P(this.wristL, 0.12, 0, 0, k);
-    this.P(this.armR, aRx, W.swing * -0.3, aRz, k); this.P(this.foreR, fRx, 0, 0, k); this.P(this.wristR, wRx, 0, 0, k);
+    let fLz = 0, fRz = 0;
+    if (W.hands > 0.001) { // hands up: elbows out at shoulder height, palms forward by the head, a little shaky
+      const hd = W.hands, sh = 0.04 * Math.sin(this.t * 23);
+      aLx = lerp(aLx, -0.3, hd); aRx = lerp(aRx, -0.3, hd); aLz = lerp(aLz, 1.3 + sh, hd); aRz = lerp(aRz, -1.3 - sh, hd);
+      fLx = lerp(fLx, -0.25, hd); fRx = lerp(fRx, -0.25, hd); fLz = 1.75 * hd; fRz = -1.75 * hd;
+    }
+    this.P(this.armL, aLx, 0, aLz, k); this.P(this.foreL, fLx, 0, fLz, k); this.P(this.wristL, 0.12, 0, 0, k);
+    this.P(this.armR, aRx, W.swing * -0.3, aRz, k); this.P(this.foreR, fRx, 0, fRz, k); this.P(this.wristR, wRx, 0, 0, k);
 
     // ---- arms: IK onto the gun, the guard, or the bat
-    const ikR = (gun ? (twoHand ? W.ik : W.aim) : W.guard) * (1 - W.hang);
-    const ikL = (gun ? (twoHand ? W.ik : W.aim) : Math.max(W.guard, W.swing)) * (1 - W.hang);
+    const ikR = (gun ? (twoHand ? W.ik : W.aim) : W.guard) * (1 - W.hang) * (1 - W.hands);
+    const ikL = (gun ? (twoHand ? W.ik : W.aim) : Math.max(W.guard, W.swing)) * (1 - W.hang) * (1 - W.hands);
     if (ikR < 0.002 && ikL < 0.002) return;
     const root = this.root; root.updateWorldMatrix(true, false); this.torso.updateWorldMatrix(true, false);
     const Qr = root.getWorldQuaternion(_qr);
