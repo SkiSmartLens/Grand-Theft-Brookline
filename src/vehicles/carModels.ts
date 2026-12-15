@@ -29,6 +29,7 @@ export const CAR_TYPES: CarType[] = [
   { id: 'bike', n: 'Street Bike', L: 2.1, W: 0.78, H: 1.25, max: 72, acc: 15, grip: 8.5, mass: 260, shape: 'bike', drive: 'rwd', cols: ['#c41e1e', '#1d4fc4', '#f2c230', '#1b1c1f', '#e8e8e8', '#2f9e4a'] },
   { id: 'ambulance', n: 'Ambulance', L: 6.2, W: 2.25, H: 2.75, max: 46, acc: 8.5, grip: 6.4, mass: 3800, shape: 'ambulance', drive: 'rwd', cols: ['#f4f4f1'] },
   { id: 'armored', n: 'Armored Cash Truck', L: 6.4, W: 2.3, H: 2.75, max: 38, acc: 6.5, grip: 6.2, mass: 6500, shape: 'armored', drive: 'rwd', cols: ['#dcdedf', '#40464d'] },
+  { id: 'firetruck', n: 'Fire Engine', L: 8.4, W: 2.45, H: 3.05, max: 40, acc: 7, grip: 6.4, mass: 8500, shape: 'firetruck', drive: 'rwd', cols: ['#b8141c'] },
 ];
 export const TYPE_BY_ID: Record<string, number> = Object.fromEntries(CAR_TYPES.map((t, i) => [t.id, i]));
 /** shop vehicle -> car type */
@@ -88,6 +89,7 @@ export function buildCarModel(T: CarType): CarModel {
   }
   if (s === 'armored') return armoredModel(T);
   if (s === 'ambulance') return ambulanceModel(T);
+  if (s === 'firetruck') return fireTruckModel(T);
   // lower body side profile with wheel arches
   const sh = new THREE.Shape(); sh.moveTo(-hl + 0.2, gc);
   sh.lineTo(wb - ar, gc); sh.absarc(wb, wr, ar, Math.PI, 0, true); sh.lineTo(wb + ar, gc); sh.lineTo(wf - ar, gc); sh.absarc(wf, wr, ar, Math.PI, 0, true); sh.lineTo(wf + ar, gc);
@@ -289,6 +291,77 @@ function ambulanceModel(T: CarType): CarModel {
   // stretcher in the back, seen through the rear windows
   inter.push(boxG(1.9, 0.08, 0.6, -hl + 1.35, 1.25, 0.25, [0.85, 0.85, 0.82]), boxG(0.4, 0.12, 0.55, -hl + 0.6, 1.33, 0.25, [0.9, 0.9, 0.88]));
   return finish(T, { paint, glass, trim, inter, head, tail, bar, wr, wf, wb, wz: Wd / 2 - 0.2, hl, belt: top, seams: [cx0 + 0.05], seat: new THREE.Vector3(cx0 + 0.7, 1.3, 0.45) });
+}
+
+/** a fire engine: a flat-fronted crew cab, silver roll-up locker doors down both sides, a ladder and hose bed on
+ *  the roof, the deck gun (water cannon) at the back, a white and gold stripe and red and white light bars */
+function fireTruckModel(T: CarType): CarModel {
+  const L = T.L, Wd = T.W, H = T.H, hl = L / 2; const wr = 0.5, ar = wr + 0.08, wf = hl - 1.45, wb = -hl + 2.0, gc = 0.55, top = 1.4;
+  const DK = [0.045, 0.045, 0.05], CH = [0.8, 0.81, 0.83], RB = [0.06, 0.06, 0.065], P1 = [1, 1, 1], WH = [0.95, 0.95, 0.93], GOLD = [0.85, 0.65, 0.2], AL = [0.62, 0.64, 0.67], AL2 = [0.5, 0.52, 0.55];
+  const paint: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], trim: THREE.BufferGeometry[] = [], inter: THREE.BufferGeometry[] = [], head: THREE.BufferGeometry[] = [], tail: THREE.BufferGeometry[] = [];
+  // chassis skirt with both wheel arches
+  const sh = new THREE.Shape(); sh.moveTo(-hl, gc);
+  sh.lineTo(wb - ar, gc); sh.absarc(wb, wr, ar, Math.PI, 0, true); sh.lineTo(wb + ar, gc); sh.lineTo(wf - ar, gc); sh.absarc(wf, wr, ar, Math.PI, 0, true); sh.lineTo(wf + ar, gc);
+  sh.lineTo(hl, gc); sh.lineTo(hl, top); sh.lineTo(-hl, top); sh.closePath();
+  paint.push(vc(extrudeSide(sh, Wd - 0.06, 0.05), P1));
+  for (const x of [wf, wb]) trim.push(vc(new THREE.CylinderGeometry(ar - 0.01, ar - 0.01, Wd - 0.16, 18, 1, true, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(x, wr, 0), [0.03, 0.03, 0.03]));
+  // crew cab: flat front, tall, slightly rounded roof
+  const c0 = hl - 2.5, cx = (hl + c0) / 2, ch = 2.85;
+  paint.push(vc(tumble(new THREE.BoxGeometry(hl - c0, ch - top, Wd).translate(cx, (ch + top) / 2, 0), ch - 0.12, ch, 0.05), P1));
+  glass.push(boxG(0.04, 0.82, Wd - 0.3, hl + 0.005, 2.2, 0, DK)); // windscreen
+  trim.push(boxG(0.05, 0.05, Wd - 0.26, hl + 0.01, 1.77, 0, DK), boxG(0.05, 0.05, Wd - 0.26, hl + 0.01, 2.62, 0, DK), boxG(0.05, 0.86, 0.04, hl + 0.01, 2.2, 0, DK));
+  for (const z of [1, -1]) {
+    glass.push(boxG(0.75, 0.66, 0.02, hl - 0.55, 2.2, z * (Wd / 2 + 0.003), DK), boxG(0.7, 0.66, 0.02, hl - 1.65, 2.2, z * (Wd / 2 + 0.003), DK));
+    trim.push(boxG(0.02, 1.3, 0.02, hl - 1.08, 1.95, z * (Wd / 2 + 0.006), DK), boxG(0.02, 1.3, 0.02, hl - 2.1, 1.95, z * (Wd / 2 + 0.006), DK));
+    trim.push(boxG(0.16, 0.035, 0.03, hl - 0.95, 1.7, z * (Wd / 2 + 0.02), CH), boxG(0.16, 0.035, 0.03, hl - 2.0, 1.7, z * (Wd / 2 + 0.02), CH));
+    trim.push(boxG(0.06, 0.5, 0.06, hl - 0.15, 2.15, z * (Wd / 2 + 0.22), DK), boxG(0.04, 0.04, 0.25, hl - 0.15, 2.4, z * (Wd / 2 + 0.1), CH)); // mirrors on arms
+    trim.push(boxG(0.5, 0.05, 0.18, hl - 0.6, 0.62, z * (Wd / 2 + 0.06), AL), boxG(0.5, 0.05, 0.18, hl - 1.7, 0.62, z * (Wd / 2 + 0.06), AL)); // cab steps
+  }
+  // body behind the cab: lockers with ribbed silver roll-up doors
+  const b1 = c0 - 0.04, bl = b1 + hl, bx = (b1 - hl) / 2, bh = 2.5;
+  paint.push(vc(new THREE.BoxGeometry(bl, bh - top + 0.02, Wd).translate(bx, (bh + top) / 2 - 0.01, 0), P1));
+  for (const z of [1, -1]) {
+    const lockers = [[-hl + 0.25, wb - ar - 0.08], [wb + ar + 0.08, b1 - 0.12]];
+    for (const [a, b] of lockers) {
+      const w = b - a; if (w < 0.3) continue; const mx = (a + b) / 2;
+      trim.push(boxG(w, bh - 0.6, 0.016, mx, (bh + 0.55) / 2 + 0.02, z * (Wd / 2 + 0.008), AL));
+      for (let y = 0.7; y < bh - 0.1; y += 0.07) trim.push(boxG(w - 0.02, 0.012, 0.022, mx, y, z * (Wd / 2 + 0.012), AL2));
+      trim.push(boxG(0.22, 0.03, 0.03, mx, 0.68, z * (Wd / 2 + 0.024), CH)); // lift bar
+    }
+    // stripes: white with a gold pinstripe, the length of the truck
+    trim.push(boxG(L - 0.1, 0.14, Wd + 0.02, 0, 1.18, 0, WH), boxG(L - 0.1, 0.03, Wd + 0.024, 0, 1.1, 0, GOLD));
+    trim.push(boxG(0.1, 0.08, 0.06, -hl + 0.15, bh - 0.08, z * (Wd / 2 - 0.03), [1.4, 0.2, 0.15]), boxG(0.1, 0.08, 0.06, hl - 0.05, 1.3, z * (Wd / 2 - 0.1), [1.4, 0.2, 0.15]));
+    trim.push(vc(new THREE.CylinderGeometry(0.02, 0.02, 1.0, 8).translate(-hl - 0.03, 1.7, z * (Wd / 2 - 0.15)), CH)); // grab rails
+  }
+  // roof: hose bed, the ladder on its rack, and the deck gun near the back
+  trim.push(boxG(bl - 0.4, 0.22, Wd - 0.3, bx + 0.1, bh + 0.11, 0, [0.18, 0.18, 0.2]));
+  for (let i = 0; i < 6; i++) trim.push(boxG(bl - 1.4, 0.08, 0.14, bx + 0.5, bh + 0.26, -0.45 + i * 0.18, i % 2 ? [0.75, 0.7, 0.55] : [0.8, 0.2, 0.15])); // folded hose
+  const lx0 = -hl + 0.1, lx1 = hl - 0.25, lm = (lx0 + lx1) / 2, ll = lx1 - lx0, ly = ch + 0.22;
+  for (const z of [0.42, -0.42]) trim.push(boxG(ll, 0.07, 0.05, lm, ly, z, AL));
+  for (let x = lx0 + 0.15; x < lx1; x += 0.3) trim.push(vc(new THREE.CylinderGeometry(0.018, 0.018, 0.84, 6).rotateX(Math.PI / 2).translate(x, ly, 0), AL2));
+  for (const x of [lx0 + 0.6, hl - 0.6, b1 - 0.3]) for (const z of [0.42, -0.42]) trim.push(boxG(0.05, ly - (x > b1 ? ch : bh + 0.2), 0.05, x, (ly + (x > b1 ? ch : bh + 0.2)) / 2, z, DK));
+  // deck gun: base, swivel, elbow and nozzle
+  const gx = -hl + 1.25;
+  trim.push(vc(new THREE.CylinderGeometry(0.16, 0.2, 0.25, 14).translate(gx, bh + 0.35, 0), CH), vc(new THREE.CylinderGeometry(0.07, 0.07, 0.4, 10).translate(gx, bh + 0.65, 0), CH));
+  trim.push(vc(new THREE.CylinderGeometry(0.05, 0.065, 0.7, 10).rotateZ(-Math.PI / 2 - 0.35).translate(gx + 0.3, bh + 0.95, 0), CH), vc(new THREE.CylinderGeometry(0.08, 0.05, 0.14, 10).rotateZ(-Math.PI / 2 - 0.35).translate(gx + 0.66, bh + 1.08, 0), [0.15, 0.15, 0.17]));
+  // front: chrome bumper, big grille, headlights, a siren speaker and the company number plate
+  trim.push(boxG(0.3, 0.32, Wd + 0.08, hl + 0.12, 0.72, 0, CH), boxG(0.04, 0.6, Wd * 0.62, hl + 0.01, 1.2, 0, [0.03, 0.03, 0.035]));
+  for (let i = 0; i < 6; i++) trim.push(boxG(0.045, 0.03, Wd * 0.6, hl + 0.025, 0.95 + i * 0.1, 0, CH));
+  trim.push(vc(new THREE.CylinderGeometry(0.11, 0.11, 0.1, 14).rotateZ(Math.PI / 2).translate(hl + 0.3, 0.72, 0.5), [0.2, 0.2, 0.22]));
+  trim.push(boxG(0.03, 0.18, 0.5, hl + 0.01, 2.72, 0, WH));
+  for (const z of [1, -1]) {
+    trim.push(boxG(0.04, 0.26, 0.34, hl + 0.005, 1.15, z * (Wd / 2 - 0.28), DK)); head.push(boxG(0.04, 0.2, 0.28, hl + 0.025, 1.15, z * (Wd / 2 - 0.28), [1, 1, 1]));
+    tail.push(boxG(0.04, 0.3, 0.16, -hl - 0.02, 0.95, z * (Wd / 2 - 0.16), [1, 1, 1]));
+  }
+  trim.push(boxG(0.3, 0.22, Wd - 0.1, -hl - 0.08, 0.62, 0, RB), boxG(0.4, 0.05, Wd - 0.5, -hl - 0.2, 0.5, 0, AL));
+  trim.push(boxG(wf - wb - 2 * ar - 0.1, 0.12, Wd - 0.08, (wf + wb) / 2, gc + 0.06, 0, DK));
+  // light bars: across the cab roof, plus flashers on the back and the front corners
+  const lb: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 6; i++) lb.push(clean(boxG(0.26, 0.13, 0.33, hl - 0.4, ch + 0.07, -Wd / 2 + 0.3 + i * ((Wd - 0.6) / 5), i % 2 ? [1, 1, 1] : [1, 0.05, 0.05])));
+  for (const z of [1, -1]) lb.push(clean(boxG(0.06, 0.16, 0.26, -hl - 0.02, bh - 0.12, z * 0.7, [1, 0.05, 0.05])), clean(boxG(0.06, 0.12, 0.2, hl + 0.02, 1.45, z * (Wd / 2 - 0.12), [1, 0.05, 0.05])));
+  const bar = mergeGeometries(lb)!;
+  addInterior(inter, hl - 1.25, top, Wd - 0.1, hl - 0.1);
+  return finish(T, { paint, glass, trim, inter, head, tail, bar, wr, wf, wb, wz: Wd / 2 - 0.25, hl, belt: top, seams: [c0], seat: new THREE.Vector3(hl - 1.0, 1.55, 0.5) });
 }
 
 function addInterior(inter: THREE.BufferGeometry[], mid: number, belt: number, Wd: number, xW: number) {
