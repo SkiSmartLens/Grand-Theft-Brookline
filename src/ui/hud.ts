@@ -7,7 +7,7 @@ export interface Blip { x: number; z: number; color: string; label?: string; siz
 export class Hud {
   el: HTMLElement; mini: HTMLCanvasElement; big: HTMLCanvasElement; mapImg: HTMLImageElement | null = null;
   private toasts: HTMLElement; private chatLog: HTMLElement; private chatIn: HTMLInputElement; chatting = false;
-  menuOpen = false; bigMap = false; onChat?: (t: string) => void; onSettings?: (s: Settings) => void; onTeleport?: (x: number, z: number) => void; onWaypoint?: (x: number, z: number) => void; route: number[] | null = null; waypoint: { x: number; z: number } | null = null; onMenuAction?: (a: string) => void; onFullscreen?: () => void; labels: { x: number; z: number; a: number; n: string; L: number }[] = []; swallowT = false;
+  menuOpen = false; bigMap = false; onChat?: (t: string) => void; onSettings?: (s: Settings) => void; onTeleport?: (x: number, z: number) => void; onWaypoint?: (x: number, z: number) => void; route: number[] | null = null; routeColor = '#c04bff'; waypoint: { x: number; z: number } | null = null; onMenuAction?: (a: string) => void; onFullscreen?: () => void; labels: { x: number; z: number; a: number; n: string; L: number }[] = []; swallowT = false;
   constructor(public W: number, public H: number, overviewUrl: string) {
     this.el = document.createElement('div'); this.el.id = 'hud';
     this.el.innerHTML = `
@@ -72,7 +72,7 @@ export class Hud {
     c.fillStyle = '#29352a'; c.fillRect(0, 0, S, S);
     c.translate(S / 2, S / 2); c.rotate(-heading); const k = S / 2 / R; c.scale(k, k); c.translate(-px, -pz);
     if (this.mapImg) c.drawImage(this.mapImg, 0, 0, this.W, this.H);
-    if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 9 / k; this.path(c, this.route); c.stroke(); c.strokeStyle = '#c04bff'; c.lineWidth = 5.5 / k; this.path(c, this.route); c.stroke(); }
+    if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 9 / k; this.path(c, this.route); c.stroke(); c.strokeStyle = this.routeColor; c.lineWidth = 5.5 / k; this.path(c, this.route); c.stroke(); }
     for (const b of blips) { c.fillStyle = b.color; c.beginPath(); c.arc(b.x, b.z, (b.size ?? 5) / k, 0, Math.PI * 2); c.fill(); }
     if (this.waypoint) { c.fillStyle = '#c04bff'; c.strokeStyle = '#fff'; c.lineWidth = 2 / k; c.beginPath(); c.arc(this.waypoint.x, this.waypoint.z, 7 / k, 0, Math.PI * 2); c.fill(); c.stroke(); }
     c.restore();
@@ -143,7 +143,7 @@ export class Hud {
         c.save(); c.translate(x, y); c.rotate(a); c.strokeText(l.n, 0, 0); c.fillText(l.n, 0, 0); c.restore();
       }
     }
-    if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 8; this.path(c, this.route, X, Y); c.stroke(); c.strokeStyle = '#c04bff'; c.lineWidth = 4.5; this.path(c, this.route, X, Y); c.stroke(); }
+    if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 8; this.path(c, this.route, X, Y); c.stroke(); c.strokeStyle = this.routeColor; c.lineWidth = 4.5; this.path(c, this.route, X, Y); c.stroke(); }
     if (this.waypoint) { const x = X(this.waypoint.x), y = Y(this.waypoint.z); c.fillStyle = '#c04bff'; c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x - 9, y - 16); c.arc(x, y - 18, 9, Math.PI * 0.8, Math.PI * 0.2); c.closePath(); c.fill(); c.stroke(); }
     for (const b of blips) {
       const x = X(b.x), y = Y(b.z); c.fillStyle = b.color; c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, (b.size ?? 5) + 1, 0, Math.PI * 2); c.fill(); c.stroke();

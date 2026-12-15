@@ -441,7 +441,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; vigilante!: Vigilante; gangs!: Gangs; gps!: Gps; private gpsT = 0; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; vigilante!: Vigilante; gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -922,10 +922,17 @@ export class Game {
   }
   /** keep the GPS route to the waypoint up to date as you move; clear it when you get there */
   private gpsTick(dt: number, at: THREE.Vector3) {
-    const h = this.hud, w = h.waypoint; if (!w) return;
-    if (Math.hypot(w.x - at.x, w.z - at.z) < 22) { h.waypoint = null; h.route = null; this.hud.toast('You reached your waypoint.', 'good'); return; }
-    this.gpsT -= dt; if (this.gpsT > 0) return; this.gpsT = 0.8;
-    h.route = this.gps.route(at.x, at.z, w.x, w.z);
+    const h = this.hud, w = h.waypoint;
+    if (w && Math.hypot(w.x - at.x, w.z - at.z) < 22) { h.waypoint = null; h.route = null; this.hud.toast('You reached your waypoint.', 'good'); return; }
+    // with no waypoint of your own, the GPS follows whatever job you're on: a fare, a drop-off, a suspect, the next checkpoint
+    let t: { x: number; z: number } | null = w;
+    if (!t) { t = this.jobs.blip() ?? this.vigilante.blip() ?? null; if (!t && this.races.stage !== 'idle') { const b = this.races.blips()[0]; if (b) t = b; } }
+    if (!t || (!w && Math.hypot(t.x - at.x, t.z - at.z) < 35)) { h.route = null; this.gpsAuto = null; return; }
+    h.routeColor = w ? '#c04bff' : '#ffc83a';
+    const moved = !w && (!this.gpsAuto || Math.hypot(this.gpsAuto.x - t.x, this.gpsAuto.z - t.z) > 15);
+    this.gpsT -= dt; if (this.gpsT > 0 && !moved && h.route) return; this.gpsT = 0.8;
+    if (!w) this.gpsAuto = { x: t.x, z: t.z };
+    h.route = this.gps.route(at.x, at.z, t.x, t.z);
   }
   /** a hard hit on a motorbike throws the rider off, still moving the way the bike was going */
   private overTheBars(dv: number) {
