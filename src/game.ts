@@ -517,7 +517,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; private reps = 0; private fill = new THREE.PointLight(0xffd6a8, 0, 4.5, 2); trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; medic!: Paramedic; events!: StreetEvents; fire!: Firefighter; delivery!: Delivery; private sprayDir = new THREE.Vector3(); private sprayAt = new THREE.Vector3(); gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; private reps = 0; private trainPay = 0; private fill = new THREE.PointLight(0xffd6a8, 0, 4.5, 2); trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; medic!: Paramedic; events!: StreetEvents; fire!: Firefighter; delivery!: Delivery; private sprayDir = new THREE.Vector3(); private sprayAt = new THREE.Vector3(); gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -728,7 +728,7 @@ export class Game {
     this.gpsTick(0.1, focus);
     this.hud.drawMap(focus.x, focus.z, Math.PI - yaw, blips);
     this.hud.keys(this.ride
-      ? [['E', 'get off at a stop'], ['F', 'jump off'], ['Mouse', 'look around'], ['M', 'map'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
+      ? [['E', 'get off at a stop'], ['J', this.ride.T.driver ? 'hand back' : 'drive'], ...(this.ride.T.driver ? [['W', 'power'], ['S', 'brake']] as [string, string][] : []), ['F', 'jump off'], ['Mouse', 'look around'], ['M', 'map'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car?.heli
       ? [['Space', 'climb'], ['Shift', 'descend'], ['W S', 'forward / back'], ['A D', 'turn'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car?.plane
@@ -968,8 +968,25 @@ export class Game {
     const R = this.ride!; const T = R.T; const P = this.player; const g = T.secs[R.sec].g;
     P.teleport(g.position.x, g.position.y + 0.9, g.position.z); P.render(1, dt, false, 0);
     const stopped = this.trolleys!.stopped(T); let msg = '';
-    if (stopped && T.atStop) msg = T.atStop === 'end of the line' ? `End of the line. E: get off · or stay on back to ${this.trolleys!.dest(T)}` : `${T.atStop}. E: get off here`;
-    else { const ns = this.trolleys!.nextStop(T); if (ns) { msg = `Next stop: ${ns.name}`; if (ns.name !== this.rideNext && Math.abs(ns.u - T.u) < 160) { this.rideNext = ns.name; this.hud.toast(`Next stop: ${ns.name}.`, 'radio'); this.audio.ding(0.4); } } }
+    const I = this.input;
+    if (I.enabled && I.hit('KeyJ')) {
+      if (T.driver) { T.driver = undefined; this.hud.toast('You hand the controls back to the driver.'); }
+      else if (this.trolleys!.trains.some((o) => o.driver)) this.hud.toast('Someone else is driving a train.');
+      else { T.driver = { thr: 0, target: null, arrived: null, missed: null }; this.trainPay = 0; this.hud.toast(`You take the controls of the ${T.path.line} train. W for power, S to brake. Stop with the front on the platform mark to pick up passengers.`, 'good'); }
+    }
+    if (T.driver) {
+      const D = T.driver; D.thr = I.enabled ? (I.keys.has('KeyW') ? 1 : 0) - (I.keys.has('KeyS') ? 1 : 0) : 0;
+      if (D.arrived) {
+        const a = D.arrived; D.arrived = null; const off = Math.abs(a.off); const pay = Math.round(25 + 55 * Math.max(0, 1 - off / 8));
+        this.trainPay += pay; this.earn('pickup', pay); this.audio.ding(0.6);
+        this.hud.toast(off < 1.5 ? `Perfect stop at ${a.name}! Riders pay $${pay}.` : `${a.name}: you stopped ${off.toFixed(1)} m ${a.off > 0 ? 'short of' : 'past'} the mark. Riders pay $${pay}.`, 'good');
+      }
+      if (D.missed) { this.hud.toast(`You ran past ${D.missed} without stopping. The riders waiting there are not happy.`, 'bad'); D.missed = null; }
+      const tg = D.target; const dist = tg ? Math.round((tg.u - T.u) * T.d) : 0;
+      msg = stopped && T.atStop ? `${T.atStop}: doors open · E: get off · J: hand back` : `Driving · ${Math.round(T.v * 3.6)} km/h · ${tg ? `${tg.name} in ${dist} m` : 'end of the line ahead'} · W power · S brake · J: hand back`;
+    }
+    else if (stopped && T.atStop) msg = T.atStop === 'end of the line' ? `End of the line. E: get off · or stay on back to ${this.trolleys!.dest(T)}` : `${T.atStop}. E: get off here · J: drive the train`;
+    else { const ns = this.trolleys!.nextStop(T); if (ns) { msg = `Next stop: ${ns.name} · J: drive the train`; if (ns.name !== this.rideNext && Math.abs(ns.u - T.u) < 160) { this.rideNext = ns.name; this.hud.toast(`Next stop: ${ns.name}.`, 'radio'); this.audio.ding(0.4); } } }
     if (msg !== this.rideHelp) { this.rideHelp = msg; this.hud.help(msg); }
     if (this.input.enabled && this.input.hit('KeyE') && stopped) this.leaveTrain(false);
   }
@@ -981,6 +998,7 @@ export class Game {
     let out = this.trolleys!.stepOff(T, R.sec, 1);
     const o2 = this.trolleys!.stepOff(T, R.sec, -1);
     if (this.phys.ray({ x: out.x, y: out.y + 1.5, z: out.z }, { x: 0, y: -1, z: 0 }, 0.1, groups(G.PLAYER, G.WORLD | G.VEH | G.PROP))) out = o2;
+    if (T.driver) T.driver = undefined;
     this.ride = null; this.rideHelp = ''; this.hud.help('');
     P.teleport(out.x, this.groundY(out.x, out.z), out.z); P.inVehicle = false; P.setCollide(true);
     this.player.avatar.setWeapon(weaponModel(this.weapon), this.weapon);

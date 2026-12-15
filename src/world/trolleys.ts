@@ -1,6 +1,7 @@
 // Green Line trolleys on the real B, C, D and E branch tracks. Two-car trains run between the real
 // stops, wait with their doors open, ring the bell at anything in the way, and turn back at the ends
 // of the line. Walk up to a stopped train and press E to ride; press E again at a stop to get off.
+// Riders can also take the controls (J): power and brake by hand and stop on the platform mark.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeStatic } from '../render/merge';
@@ -20,7 +21,10 @@ export interface Train {
   path: Path; u: number; d: 1 | -1; v: number; dwell: number; secs: Section[]; sign: THREE.CanvasTexture; signCtx: CanvasRenderingContext2D;
   lookT: number; blocked: boolean; dingT: number; doors: number; atStop: string | null; lastStop: string | null; near: boolean;
   pos: THREE.Vector3; quat: THREE.Quaternion; yaw: number;
+  /** set while the player drives: throttle -1..1, the stop to make next, and what happened since the last look */
+  driver?: Driver;
 }
+export interface Driver { thr: number; target: { u: number; name: string } | null; arrived: { name: string; off: number } | null; missed: string | null }
 
 const SL = 11.3;            // one articulated half of a car
 const GAP = 0.5;            // between halves and between cars
@@ -238,6 +242,7 @@ export class Trolleys {
     this.t += dt;
     const night = this.H.night(); this.glass.emissiveIntensity = 0.05 + night * 0.5; this.lamps.emissiveIntensity = 0.4 + night * 2.2;
     for (const T of this.trains) {
+      if (T.driver) { this.drive(T, dt); this.place(T, cam); continue; }
       const P = T.path;
       // where the train's front is heading
       const front = T.u; const ns = this.nextStop(T);
@@ -278,6 +283,26 @@ export class Trolleys {
       T.u += T.d * T.v * dt;
       this.place(T, cam);
     }
+  }
+  /** the player at the controls: power, brake, coast; doors open when stopped on a platform */
+  private drive(T: Train, dt: number) {
+    const D = T.driver!; const P = T.path;
+    const distEnd = T.d > 0 ? P.len - 2 - T.u : T.u - 2;
+    if (!D.target || D.target.name === T.lastStop) D.target = this.nextStop(T);
+    if (D.target && (D.target.u - T.u) * T.d < -8) { D.missed = D.target.name; T.lastStop = D.target.name; D.target = this.nextStop(T); }
+    if (T.dwell > 0) {
+      T.dwell -= dt; T.v = 0; T.doors = Math.min(1, T.doors + dt * 1.5); if (T.dwell <= 0) { T.doors = 0; T.atStop = null; }
+    } else {
+      T.doors = 0;
+      if (D.thr > 0) T.v += ACC * 1.4 * D.thr * dt; else if (D.thr < 0) T.v += DEC * 2.6 * D.thr * dt; else T.v -= 0.12 * dt;
+      T.v = Math.max(0, Math.min(VMAX * 1.3, T.v));
+      if (distEnd < 0.6) { T.v = 0; this.turnBack(T); T.dwell = 4; D.target = null; return; }
+      if (T.v < 0.15 && D.thr <= 0 && D.target) {
+        const off = (D.target.u - T.u) * T.d;
+        if (Math.abs(off) < 8) { T.v = 0; T.dwell = 6; T.atStop = T.lastStop = D.target.name; D.arrived = { name: D.target.name, off }; }
+      }
+    }
+    T.u += T.d * T.v * dt;
   }
   private turnBack(T: Train) {
     T.u -= T.d * TRAIN; T.d = (-T.d) as 1 | -1; T.dwell = 20; T.v = 0; T.atStop = 'end of the line'; T.lastStop = null;
