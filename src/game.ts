@@ -38,6 +38,7 @@ import { Robbery } from './world/robbery';
 import { Trolleys, Train } from './world/trolleys';
 import { Respray } from './world/respray';
 import { Jobs } from './world/jobs';
+import { Radio } from './core/radio';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -195,6 +196,7 @@ export class Game {
       pressed: (c) => this.input.hit(c),
       buy: (cost, heal) => { const P = this.player; if (this.store.profile.money < cost) return 'money'; if (P.health >= 100) return 'full'; this.store.earnLocal(-cost, 0); P.health = Math.min(100, P.health + heal); this.audio.cash(); return 'ok'; },
     });
+    this.radio = new Radio(this.audio);
     // taxi jobs: J in a Brookline Cab
     this.jobs = new Jobs({
       scene: this.gfx.scene, roads: this.roads, groundY: (x, z) => this.groundY(x, z),
@@ -366,7 +368,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; radio!: Radio; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -406,6 +408,7 @@ export class Game {
       if (I.hit('KeyF')) { if (this.ride) this.leaveTrain(true); else this.car ? this.exitCar() : this.tryEnter(); }
       if (I.hit('KeyV')) { const own = this.store.profile.owned.find((id) => id.startsWith('v_') && id === this.store.profile.equip.vehicle) ?? this.store.profile.owned.find((id) => id.startsWith('v_')); if (own) this.deliverCar(ITEM[own].data!.model as string); else this.hud.toast('You do not own a car yet. Buy one in the shop (I), or press F next to a parked car.'); }
       if (I.hit('KeyJ') && this.car && this.car.T.id === 'taxi') this.jobs.toggle();
+      if (I.hit('KeyQ') && this.car) this.hud.toast('Radio: ' + this.radio.next(), 'radio');
       if (I.hit('KeyH') && this.car) { if (this.car.T.id === 'police') this.car.siren = !this.car.siren; else this.car.lightsOn = !this.car.lightsOn; }
       if (I.hit('Tab') && this.car) this.cam.cycleCar();
       if (I.hit('KeyR') && !this.car) this.reload();
@@ -476,7 +479,7 @@ export class Game {
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt); this.shopTick(dt, U.time.value);
-    this.respray?.update(dt); this.jobs.update(dt);
+    this.respray?.update(dt); this.jobs.update(dt); this.radio.update(!!this.car && !P.dead);
     this.trolleys?.update(dt, this.car ? this.car.pos() : P.pos, this.gfx.camera.position, this.ride?.T ?? null);
     if (!this.ride && !this.car && !P.dead && this.trolleys && !this.robbery.inside) this.trainStop(I.enabled && I.hit('KeyE'));
 
@@ -540,7 +543,7 @@ export class Game {
       : this.car?.plane
       ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car
-      ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ...(this.car.T.id === 'taxi' ? [['J', this.jobs.active ? 'off duty' : 'taxi fares'] as [string, string]] : []), ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
+      ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Q', 'radio'], ...(this.car.T.id === 'taxi' ? [['J', this.jobs.active ? 'off duty' : 'taxi fares'] as [string, string]] : []), ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'your car'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
   }
 
@@ -808,6 +811,7 @@ export class Game {
     const s = v.M.seat; P.avatar.root.position.set(s.x, s.y - 0.55 - 0.2, s.z); P.avatar.root.rotation.set(0, Math.PI / 2, 0); v.chassis.add(P.avatar.root);
     this.cam.syncFromCar(v.yaw()); this.cam.yaw = v.yaw(); this.cam.pitch = 0.18; this.lastVel.set(0, 0, 0);
     this.player.avatar.setWeapon(null);
+    if (this.radio.station < 3) this.hud.toast('Radio: ' + this.radio.label + '  (Q changes station)', 'radio');
     this.hud.help(v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
   }
   exitCar(eject = false) {
