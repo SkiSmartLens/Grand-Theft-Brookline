@@ -153,6 +153,9 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius:
 /* combo and near-miss pops, like Ivaan's street cred */
 #hud-combo { position: absolute; right: 26px; top: 34%; font: 800 22px/1.2 system-ui, sans-serif; color: #ffd84a; text-shadow: 0 2px 6px rgba(0,0,0,.8); opacity: 0; transition: opacity .25s ease; text-align: right; pointer-events: none; }
 #hud-combo.on { opacity: 1; }
+#hud-banner { position: absolute; left: 0; right: 0; top: 26%; text-align: center; font: 900 64px/1 system-ui, sans-serif; letter-spacing: .04em; color: #fff; text-shadow: 0 3px 14px rgba(0,0,0,.85); opacity: 0; transform: scale(.9); transition: opacity .2s ease, transform .2s ease; pointer-events: none; }
+#hud-banner.on { opacity: 1; transform: scale(1); }
+#hud-banner.race { color: #ff7ae4; }
 #hud-combo.lost { color: #ff6b5a; opacity: 1; }
 #hud-combo.paid { color: #5cff8a; opacity: 1; }
 #hud-pops { position: absolute; right: 26px; top: calc(34% + 34px); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; pointer-events: none; }

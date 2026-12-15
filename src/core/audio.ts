@@ -34,6 +34,8 @@ export class Audio {
   }
   boom(dist = 0) { const f = 1 / (1 + dist * 0.02); this.burst(2.2, 400, 0.3, 1.2 * f); this.thump(70, 20, 1.4, 1.4 * f); this.burst(1.2, 3000, 0.3, 0.3 * f, 'highpass', 0.05); }
   ding(v = 1) { this.thump(1320, 1316, 0.45, 0.12 * v); setTimeout(() => this.thump(1320, 1316, 0.45, 0.12 * v), 190); }
+  /** race countdown beep: low for 3-2-1, high for go and checkpoints */
+  beep(hi = false) { this.thump(hi ? 1760 : 880, hi ? 1760 : 880, hi ? 0.35 : 0.18, 0.16); }
   click() { this.thump(900, 600, 0.05, 0.15); }
   cash() { this.thump(1200, 1600, 0.08, 0.2); setTimeout(() => this.thump(1600, 2100, 0.1, 0.2), 70); }
   crash(v: number) { this.burst(0.5, 700, 0.5, Math.min(1.2, v * 0.08)); this.thump(90, 40, 0.3, Math.min(1, v * 0.06)); }

@@ -16,7 +16,7 @@ export class Hud {
         <div class="hud-bar hp"><b id="hud-hp"></b></div><div class="hud-bar ar"><b id="hud-ar"></b></div></div>
       <canvas id="hud-mini" width="220" height="220"></canvas>
       <div id="hud-speed"><b id="hud-kmh">0</b><span>mph</span><div id="hud-nitro"><b></b></div></div>
-      <div id="hud-cross"></div><div id="hud-scope"></div><div id="hud-hit"></div><div id="hud-combo"></div><div id="hud-pops"></div>
+      <div id="hud-cross"></div><div id="hud-scope"></div><div id="hud-hit"></div><div id="hud-combo"></div><div id="hud-banner"></div><div id="hud-pops"></div>
       <div id="hud-toasts"></div><div id="hud-help"></div>
       <div id="hud-chat"><div id="hud-chatlog"></div><input id="hud-chatin" maxlength="160" placeholder="Say something (Enter to send, Esc to cancel)"></div>
       <div id="hud-net"></div><div id="hud-fps"></div>
@@ -38,6 +38,8 @@ export class Hud {
   /** street-cred style pop on the right: "NEAR MISS x3" */
   pop(t: string, kind = '') { const box = this.el.querySelector('#hud-pops') as HTMLElement; const d = document.createElement('div'); d.className = 'pop ' + kind; d.textContent = t; box.appendChild(d); setTimeout(() => d.remove(), 1500); while (box.children.length > 4) box.firstChild!.remove(); }
   /** the running combo and its cash, or null to hide it */
+  /** big centre text, e.g. a race countdown; null hides it */
+  banner(t: string | null, kind = '') { const c = this.el.querySelector('#hud-banner') as HTMLElement; if (t) c.textContent = t; c.className = t ? 'on ' + kind : ''; }
   combo(t: string | null, kind = '') { const c = this.el.querySelector('#hud-combo') as HTMLElement; c.textContent = t ?? ''; c.className = t ? 'on ' + kind : kind; }
   hitMarker() { const h = this.el.querySelector('#hud-hit') as HTMLElement; h.classList.remove('on'); void h.offsetWidth; h.classList.add('on'); }
   dead(v: boolean, title = 'WASTED', sub = 'Respawning…') {
