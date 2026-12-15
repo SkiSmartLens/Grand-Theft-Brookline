@@ -236,14 +236,14 @@ export class Peds {
   }
 
   /** a seated figure for a traffic car's driver's seat; posed once, no collider */
-  driverFigure(cop = false) {
+  driverFigure(cop = false, bike = false) {
     const V = cop ? this.copVariant() : this.variant();
     const rigRoot = V.rig.clone(true) as THREE.Group; const bones: THREE.Object3D[] = []; rigRoot.traverse((o) => bones.push(o));
     const av = Avatar.rig(rigRoot);
     const sk = new THREE.SkinnedMesh(V.geo, PED_MAT); sk.castShadow = false;
     sk.bind(new THREE.Skeleton(bones as THREE.Bone[], V.boneInv), new THREE.Matrix4()); sk.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.4);
     const root = new THREE.Group(); root.add(rigRoot); rigRoot.add(sk); rigRoot.scale.setScalar(V.height);
-    for (let i = 0; i < 12; i++) av.animate(0.1, 0, { grounded: true, aiming: false, pitch: 0, seated: true });
+    for (let i = 0; i < 12; i++) av.animate(0.1, 0, { grounded: true, aiming: false, pitch: 0, seated: true, bike });
     return root;
   }
 

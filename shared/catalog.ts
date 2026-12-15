@@ -80,6 +80,7 @@ export const ITEMS: Item[] = [
   { id: 'v_wagon', name: 'Volvo-ish wagon', cat: 'vehicles', price: 14000, desc: 'Prefer stickers on the bumper.', data: { model: 'wagon' } },
   { id: 'v_suv', name: 'Luxury SUV', cat: 'vehicles', price: 26000, desc: 'Chestnut Hill school-run spec.', level: 2, data: { model: 'suv' } },
   { id: 'v_pickup', name: 'Pickup truck', cat: 'vehicles', price: 22000, desc: 'Landscaper approved.', level: 2, data: { model: 'pickup' } },
+  { id: 'v_bike', name: 'Sport bike', cat: 'vehicles', price: 9000, desc: 'A 1000 cc sport bike that leans into corners and threads through traffic. Hit something hard and you go over the bars.', data: { model: 'bike' } },
   { id: 'v_sports', name: 'Sports coupe', cat: 'vehicles', price: 58000, desc: '0-60 before the light changes.', level: 4, data: { model: 'sports' } },
   { id: 'v_muscle', name: 'Muscle car', cat: 'vehicles', price: 44000, desc: 'V8, rear-wheel drive, no apologies.', level: 3, data: { model: 'muscle' } },
   { id: 'v_police', name: 'Retired cruiser', cat: 'vehicles', price: 30000, desc: 'Ex-Brookline PD. Lights still work.', level: 5, data: { model: 'police' } },

@@ -182,7 +182,7 @@ export class Game {
       phys: this.phys, roads: this.roads, camera: this.gfx.camera,
       makeCar: (type, x, z, rot) => { const t = TYPE_BY_ID[type]; if (t === undefined) return null; const y = this.groundY(x, z); if (!isFinite(y)) return null; const v = new Vehicle(this.phys, t, x, y + 0.35, z, rot, { id: this.newVid() }); this.addVehicle(v); return v; },
       removeCar: (v) => { if (v !== this.car) this.removeVehicle(v); },
-      people: () => this.peds.standing(), driverFigure: (cop) => this.peds.driverFigure(cop),
+      people: () => this.peds.standing(), driverFigure: (cop, bike) => this.peds.driverFigure(cop, bike),
       insideBuilding: (x, z) => this.insideBuilding(x, z),
     });
     this.traffic.setQuality(this.settings.quality);
@@ -515,13 +515,16 @@ export class Game {
 
     // ---- car state, crashes, stunts
     if (this.car) {
+      let throwOff = 0;
       const lv = this.car.body.linvel(); const v = new THREE.Vector3(lv.x, lv.y, lv.z);
       const dv = v.distanceTo(this.lastVel); this.prevCarVel.copy(this.lastVel); this.lastVel.copy(v);
-      if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.crumple(this.car, dv); this.audio.crash(dv); this.cred.lose(); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
+      if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.crumple(this.car, dv); this.audio.crash(dv); this.cred.lose(); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car);
+        if (this.car?.bike && dv > 11) throwOff = dv; }
       let air = true; for (let i = 0; i < 4; i++) if (this.car.ctrl.wheelIsInContact(i)) air = false;
       if (air && !this.car.plane && !this.car.heli && !this.stunts.armed) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
       if (!this.waitGround) this.streetCred(dt, air);
       this.audio.engine(true, this.car.rpm, drive.throttle);
+      if (throwOff) this.overTheBars(throwOff);
     } else this.audio.engine(false);
 
     // ---- render positions
@@ -532,12 +535,12 @@ export class Game {
       const f = P.feet(); const g = this.streamer.terrain.height(f.x, f.z); const want = P.grounded && Math.abs(f.y - g) < 0.12 ? this.streamer.walkLift(f.x, f.z) : 0;
       P.lift += (want - P.lift) * Math.min(1, dt * 14); P.render(alpha, dt, this.aiming, -this.cam.pitch);
     }
-    else P.avatar.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, seated: true });
+    else P.avatar.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, seated: true, bike: !!this.car.bike });
     this.syncRemotes(dt);
 
     // ---- camera
     if (this.ride) { const T = this.ride.T; this.cam.inCar(dt, T.pos.clone().setY(T.pos.y + 2.6), T.quat, T.yaw, T.v, new THREE.Vector3(1.5, -0.6, 0.6), 30, T.secs[0].body); }
-    else if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.heli ? 16 : this.car.T.L, this.car.body);
+    else if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.heli ? 16 : this.car.bike ? -6 : this.car.T.L, this.car.body);
     else this.cam.onFoot(dt, P.eye(), this.aiming, this.scoped, P.body);
     if (this.debugCam) { this.gfx.camera.position.copy(this.debugCam.p); this.gfx.camera.lookAt(this.debugCam.t); }
     if (this.shakeT > 0) { this.shakeT = Math.max(0, this.shakeT - dt * 0.3); const s = this.shakeT * 0.3, c = this.gfx.camera.position; c.x += (Math.random() - 0.5) * s; c.y += (Math.random() - 0.5) * s; c.z += (Math.random() - 0.5) * s; }
@@ -905,15 +908,25 @@ export class Game {
   private enterCar(v: Vehicle) {
     const P = this.player; this.car = v; P.inVehicle = true; P.setCollide(false);
     const mods = this.store.carMods(); v.mods = { ...v.mods, engine: mods.engine, turbo: mods.turbo, brakes: mods.brakes, nitro: mods.nitro, armor: mods.armor };
-    const s = v.M.seat; P.avatar.root.position.set(s.x, s.y - 0.55 - 0.2, s.z); P.avatar.root.rotation.set(0, Math.PI / 2, 0); v.chassis.add(P.avatar.root);
+    const s = v.M.seat; P.avatar.root.position.set(s.x, s.y - 0.55 - 0.2, s.z); P.avatar.root.rotation.set(0, Math.PI / 2, 0); (v.bike ? v.bike.root : v.chassis).add(P.avatar.root);
     this.cam.syncFromCar(v.yaw()); this.cam.yaw = v.yaw(); this.cam.pitch = 0.18; this.lastVel.set(0, 0, 0);
     this.player.avatar.setWeapon(null);
     if (this.radio.station < 3) this.hud.toast('Radio: ' + this.radio.label + '  (Q changes station)', 'radio');
     this.hud.help(v.heli ? 'The rotor spins up in a few seconds. Space to climb, Shift to descend, W/S forward and back, A/D turn, F get out.' : v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
   }
+  /** a hard hit on a motorbike throws the rider off, still moving the way the bike was going */
+  private overTheBars(dv: number) {
+    const pv = this.prevCarVel.clone(); const P = this.player; const bike = this.car!;
+    this.exitCar(true);
+    const sp = Math.hypot(pv.x, pv.z); const f = Math.min(0.75, 0.35 + sp * 0.012);
+    P.teleport(bike.pos().x + (sp > 1 ? pv.x / sp : 0) * 1.2, bike.pos().y + 1.4, bike.pos().z + (sp > 1 ? pv.z / sp : 0) * 1.2);
+    P.vel.set(pv.x * f, 3.5 + sp * 0.06, pv.z * f);
+    this.hurtMe(Math.min(70, (dv - 9) * 3));
+    this.hud.toast('You went over the handlebars.', 'bad');
+  }
   exitCar(eject = false) {
     const v = this.car; if (!v) return; const P = this.player;
-    v.chassis.remove(P.avatar.root); this.gfx.scene.add(P.avatar.root);
+    P.avatar.root.removeFromParent(); this.gfx.scene.add(P.avatar.root);
     const side = Math.sign(v.M.seat.z || 1); const out = new THREE.Vector3(v.M.seat.x, 0, side * (v.T.W / 2 + 0.7)).applyQuaternion(v.group.quaternion).add(v.pos());
     let y = this.groundY(out.x, out.z); if (Math.abs(y - v.pos().y) > 3) y = v.pos().y;
     const blocked = this.phys.ray({ x: v.pos().x, y: v.pos().y + 1, z: v.pos().z }, out.clone().sub(v.pos()).setY(0).normalize(), v.T.W / 2 + 0.8, groups(G.WORLD, G.WORLD | G.PROP), v.body);
@@ -1134,7 +1147,7 @@ export class Game {
 }
 
 const _mugDir = new THREE.Vector3();
-const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', sports: 'Sports coupe', muscle: 'Muscle car', tank: 'Tank', plane: 'Light aircraft', taxi: 'Taxi' };
+const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', bike: 'Sport bike', sports: 'Sports coupe', muscle: 'Muscle car', tank: 'Tank', plane: 'Light aircraft', taxi: 'Taxi' };
 function carLabel(id: string) { return LABELS[id] ?? id; }
 function v3(v: THREE.Vector3): [number, number, number] { return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; }
 function lerpAngle(a: number, b: number, k: number) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return a + d * k; }

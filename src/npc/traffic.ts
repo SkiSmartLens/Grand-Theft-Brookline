@@ -13,7 +13,7 @@ export interface TrafficHost {
   removeCar(v: Vehicle): void;
   /** people standing in the road ahead make drivers stop */
   people(): Iterable<{ x: number; z: number }>;
-  driverFigure(cop?: boolean): THREE.Object3D;
+  driverFigure(cop?: boolean, bike?: boolean): THREE.Object3D;
   insideBuilding(x: number, z: number): boolean;
 }
 
@@ -24,7 +24,7 @@ interface Driver {
   cop?: boolean; out?: boolean; hpSeen?: number; losT?: number; los?: boolean;
 }
 
-const TYPES = ['taxi', 'taxi', 'sedan', 'sedan', 'hatch', 'hatch', 'wagon', 'hybrid', 'hybrid', 'suv', 'suv', 'pickup', 'share', 'antique', 'roadster', 'sports', 'muscle'];
+const TYPES = ['taxi', 'taxi', 'sedan', 'sedan', 'hatch', 'hatch', 'wagon', 'hybrid', 'hybrid', 'suv', 'suv', 'pickup', 'share', 'antique', 'roadster', 'sports', 'muscle', 'bike', 'bike'];
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 const drivable = (e: Edge) => e.cls >= 1 && e.hw >= 2.2 && e.len > 3;
 
@@ -41,7 +41,7 @@ export class Traffic {
   /** the player took this car: it is no longer traffic */
   release(v: Vehicle) { const i = this.list.findIndex((d) => d.v === v); if (i >= 0) { const d = this.list[i]; d.fig.parent?.remove(d.fig); this.list.splice(i, 1); v.auto = null; } }
   /** put a driver in the seat, the same way the player sits */
-  private seat(v: Vehicle, cop = false) { const f = this.H.driverFigure(cop); const s = v.M.seat; f.position.set(s.x, s.y - 0.75, s.z); f.rotation.set(0, Math.PI / 2, 0); v.chassis.add(f); return f; }
+  private seat(v: Vehicle, cop = false) { const f = this.H.driverFigure(cop, !!v.bike); const s = v.M.seat; f.position.set(s.x, s.y - 0.75, s.z); f.rotation.set(0, Math.PI / 2, 0); (v.bike ? v.bike.root : v.chassis).add(f); return f; }
 
   private laneOff(e: Edge) {
     if (e.oneway) return e.lanes >= 2 ? Math.min(e.hw * 0.4, 2.2) : 0;

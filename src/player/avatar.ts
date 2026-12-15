@@ -255,7 +255,7 @@ export class Avatar {
 
   /** speed in m/s; vel (world, optional) lets the legs strafe and backpedal; vy for jumps and landings.
    *  pitch is where the player aims, positive up. */
-  animate(dt: number, speed: number, s: { grounded: boolean; aiming: boolean; pitch: number; seated?: boolean; crouch?: boolean; punch?: number; vel?: THREE.Vector3; vy?: number; hang?: boolean; hands?: boolean }) {
+  animate(dt: number, speed: number, s: { grounded: boolean; aiming: boolean; pitch: number; seated?: boolean; crouch?: boolean; punch?: number; vel?: THREE.Vector3; vy?: number; hang?: boolean; hands?: boolean; bike?: boolean }) {
     dt = Math.min(Math.max(dt, 1e-4), 0.1); this.t += dt;
     const k = 1 - Math.exp(-24 * dt), W = this.W, PI = Math.PI;
     const yaw = this.root.rotation.y; if (this.lastYaw === null) this.lastYaw = yaw;
@@ -264,6 +264,15 @@ export class Avatar {
     this.recV += (-260 * this.rec - 26 * this.recV) * dt; this.rec += this.recV * dt; // recoil spring
     this.hipT -= dt; this.pumpT += dt; if (this.reloadT > 0) this.reloadT -= dt;
 
+    if (s.seated && s.bike) {
+      // astride a sport bike: tucked over the tank, knees gripping it, feet on the pegs, hands on the clip-ons
+      this.P(this.hips, 0, 0, 0, k); this.hips.position.set(0, 0.55, 0);
+      this.P(this.legL, -0.85, 0, 0.22, k); this.P(this.legR, -0.85, 0, -0.22, k); this.P(this.shinL, 1.75, 0, 0, k); this.P(this.shinR, 1.75, 0, 0, k);
+      this.P(this.footL, -0.35, 0, 0, k); this.P(this.footR, -0.35, 0, 0, k);
+      this.P(this.torso, 0.62, 0, 0, k); this.P(this.neck, -0.45, 0, 0, k); this.P(this.head, -0.15, 0, 0, k);
+      this.P(this.armL, -1.25, 0, 0.18, k); this.P(this.armR, -1.25, 0, -0.18, k); this.P(this.foreL, -0.55, 0, 0, k); this.P(this.foreR, -0.55, 0, 0, k);
+      this.P(this.wristL, 0.2, 0, 0, k); this.P(this.wristR, 0.2, 0, 0, k); return;
+    }
     if (s.seated) {
       this.P(this.hips, 0, 0, 0, k); this.hips.position.set(0, 0.55, 0);
       this.P(this.legL, -1.45, 0, 0.05, k); this.P(this.legR, -1.45, 0, -0.05, k); this.P(this.shinL, 1.45, 0, 0, k); this.P(this.shinR, 1.45, 0, 0, k);
