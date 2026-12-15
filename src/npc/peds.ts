@@ -23,6 +23,13 @@ export interface PedHost {
   onCloseCall(): void;
   /** the player hit someone (shot, punched or ran over) */
   onHit(killed: boolean): void;
+  /** the player hurt or killed someone (for the wanted level) */
+  onCrime?(kind: 'hurt' | 'kill' | 'hurtCop' | 'killCop', at: THREE.Vector3): void;
+  /** who police officers go after: null when nobody is wanted */
+  copTarget?(): { pos: THREE.Vector3; inCar: boolean; shoot: boolean } | null;
+  /** an officer fires at the target; `hit` says whether the shot lands */
+  copShoot?(from: THREE.Vector3, to: THREE.Vector3, hit: boolean): void;
+  gunModel?(): THREE.Object3D | null;
 }
 
 const TOPS = [0x3b5f8a, 0x8a2f2f, 0x2f6b45, 0xd8d2c4, 0x23262b, 0x6d4c8a, 0xc98a2e, 0x7d8a96, 0xa8434f, 0x2d4f6b, 0xe0c15a, 0x4b5a3a, 0xf0eee8, 0x9a6a4a];
@@ -32,6 +39,7 @@ const HAIR = [0x2a1d14, 0x0e0b09, 0x6b4a2b, 0xb8925a, 0x8a8a8a, 0x5a2a14];
 const SHOUTS = ['Watch it!', 'Hey!!', 'Are you crazy?!', 'Slow down!', 'Whoa!', 'Jeez!', 'Learn to drive!', 'Unbelievable!'];
 const JACKED = ['Hey! My car!', 'Not again!', 'Somebody call 911!', 'Take it, take it!', 'I just washed that!'];
 const SCREAMS = ['Run!', 'Help!', 'Aaah!', 'Call the cops!', 'He has a gun!', 'Get down!'];
+const COP_SHOUTS = ['Police! Freeze!', 'Drop the weapon!', 'Get on the ground!', 'Hands where I can see them!', 'Stop right there!'];
 const OUCH = ['Ow!', 'Ouch!', 'Hey!', 'What the…'];
 
 interface Variant { geo: THREE.BufferGeometry; boneInv: THREE.Matrix4[]; rig: THREE.Object3D; height: number }
@@ -40,7 +48,7 @@ interface Ped {
   root: THREE.Group; av: Avatar; sk: THREE.SkinnedMesh; col: RAPIER.Collider;
   pos: THREE.Vector3; vel: THREE.Vector3; yaw: number; spd: number; walk: number;
   edge: number; u: number; dir: 1 | -1; side: 1 | -1; off: number;
-  state: 'walk' | 'flee' | 'dive' | 'down'; t: number; hp: number; seed: number;
+  state: 'walk' | 'flee' | 'dive' | 'down' | 'cop'; t: number; hp: number; seed: number; cop: boolean; fireT: number; aim: number; losT: number; los: boolean;
   fleeT: number; dive: THREE.Vector3; shoutCD: number; checkT: number; gy: number; gyT: number;
   fall: number; fallDir: number; downT: number; spin: number; nearCar: Vehicle | null; nearT: number; stopT: number; rollT: number; drop: number;
   bubble: THREE.Sprite | null; bubbleT: number; blood: THREE.Mesh | null;
@@ -137,8 +145,8 @@ export class Peds {
     return null;
   }
 
-  private add(x: number, y: number, z: number, edge: number, u: number, dir: 1 | -1, side: 1 | -1, off: number) {
-    const V = this.variant();
+  private add(x: number, y: number, z: number, edge: number, u: number, dir: 1 | -1, side: 1 | -1, off: number, variant?: Variant) {
+    const V = variant ?? this.variant();
     const rigRoot = V.rig.clone(true) as THREE.Group; const bones: THREE.Object3D[] = []; rigRoot.traverse((o) => bones.push(o));
     const av = Avatar.rig(rigRoot);
     const sk = new THREE.SkinnedMesh(V.geo, PED_MAT); sk.castShadow = true; sk.receiveShadow = false;
@@ -148,7 +156,7 @@ export class Peds {
     const col = this.H.phys.world.createCollider(RAPIER.ColliderDesc.capsule(0.55, 0.3).setTranslation(x, y + 0.9, z).setCollisionGroups(groups(G.PED, G.WORLD)));
     const p: Ped = { root, av, sk, col, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(), yaw: 0, spd: R(1.15, 1.6), walk: 0, edge, u, dir, side, off,
       state: 'walk', t: 0, hp: 60, seed: Math.random(), fleeT: 0, dive: new THREE.Vector3(), shoutCD: 0, checkT: Math.random() * 0.4, gy: y, gyT: 0,
-      fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null };
+      fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null, cop: false, fireT: R(0.8, 1.6), aim: 0, losT: 0, los: false };
     this.at(edge, u, dir, off * side, _v); p.yaw = this.at(edge, Math.min(this.edges[edge].len, u + 1), dir, off * side, _w); p.yaw = Math.atan2(_w.x - _v.x, _w.z - _v.z) || p.yaw;
     this.byCollider.set(col.handle, p); this.list.push(p); return p;
   }
@@ -166,9 +174,23 @@ export class Peds {
     this.say(p, pick(JACKED)); return p;
   }
 
+  private copV: Variant | null = null;
+  private copVariant() { return (this.copV ??= bake({ top: 0x1b2742, legs: 0x1a2236, shoes: 0x101010, skin: Math.floor(Math.random() * 5), hat: 'cap', hatColor: 0x141c30 }, pick(HAIR), 1.02)); }
+  /** a police officer with a drawn pistol, by a cruiser's door */
+  spawnCop(x: number, z: number, yaw: number) {
+    const y = this.H.groundY(x, z); const n = this.H.roads.nearest(x, z); if (!isFinite(y) || !n) return null;
+    const p = this.add(x, y, z, n.edge, n.u, 1, 1, 0, this.copVariant()); p.cop = true; p.state = 'cop'; p.hp = 100; p.spd = R(4.8, 5.4); p.yaw = yaw;
+    const g = this.H.gunModel?.(); if (g) p.av.setWeapon(g, 'pistol');
+    this.say(p, pick(COP_SHOUTS)); return p;
+  }
+  /** officers on foot, for the wanted level's line of sight checks */
+  cops() { return this.list.filter((p) => p.cop && p.state !== 'down'); }
+  /** the chase is over: officers holster and walk off */
+  standDown() { for (const p of this.list) if (p.cop && p.state === 'cop') { p.av.setWeapon(null); this.rejoin(p); } }
+
   /** a seated figure for a traffic car's driver's seat; posed once, no collider */
-  driverFigure() {
-    const V = this.variant();
+  driverFigure(cop = false) {
+    const V = cop ? this.copVariant() : this.variant();
     const rigRoot = V.rig.clone(true) as THREE.Group; const bones: THREE.Object3D[] = []; rigRoot.traverse((o) => bones.push(o));
     const av = Avatar.rig(rigRoot);
     const sk = new THREE.SkinnedMesh(V.geo, PED_MAT); sk.castShadow = false;
@@ -191,14 +213,15 @@ export class Peds {
 
   /** gunfire, an explosion or a crash: people nearby run */
   panic(at: THREE.Vector3, r: number) {
-    for (const p of this.list) { if (p.state === 'down') continue; if (p.pos.distanceToSquared(at) < r * r) { if (p.state !== 'flee' && Math.random() < 0.35) this.say(p, pick(SCREAMS)); p.state = 'flee'; p.fleeT = R(7, 11); p.spd = R(4.6, 5.6); p.vel.set(p.pos.x - at.x, 0, p.pos.z - at.z).normalize(); } }
+    for (const p of this.list) { if (p.state === 'down' || p.cop) continue; if (p.pos.distanceToSquared(at) < r * r) { if (p.state !== 'flee' && Math.random() < 0.35) this.say(p, pick(SCREAMS)); p.state = 'flee'; p.fleeT = R(7, 11); p.spd = R(4.6, 5.6); p.vel.set(p.pos.x - at.x, 0, p.pos.z - at.z).normalize(); } }
   }
 
   /** damage from a bullet, a punch or a blast; `dir` is the way the hit pushes them */
   hurt(p: Ped, dmg: number, dir: THREE.Vector3, byPlayer: boolean, fling = 0) {
     if (p.state === 'down') return;
-    p.hp -= dmg; if (byPlayer) this.H.onHit(p.hp <= 0);
+    p.hp -= dmg; if (byPlayer) { this.H.onHit(p.hp <= 0); this.H.onCrime?.(p.cop ? (p.hp <= 0 ? 'killCop' : 'hurtCop') : p.hp <= 0 ? 'kill' : 'hurt', p.pos); }
     if (p.hp <= 0) { this.knockDown(p, dir, fling, byPlayer); return; }
+    if (p.cop) { if (p.state !== 'cop') { p.state = 'cop'; } p.fireT = Math.min(p.fireT, 0.3); return; }
     this.say(p, pick(OUCH)); p.state = 'flee'; p.fleeT = R(8, 12); p.spd = R(4.8, 5.6); p.vel.set(dir.x, 0, dir.z).normalize();
     this.panic(p.pos, 18);
   }
@@ -269,7 +292,9 @@ export class Peds {
       let speed = 0;
       if (p.state === 'dive') {
         p.t -= dt; const k = Math.max(0, p.t / 0.42); this.move(p, p.dive.x * k * dt, p.dive.z * k * dt); speed = 6 * k;
-        if (p.t <= 0) { p.state = 'flee'; p.fleeT = R(4, 7); p.spd = R(4.6, 5.4); p.vel.copy(p.dive).normalize(); }
+        if (p.t <= 0) { if (p.cop) p.state = 'cop'; else { p.state = 'flee'; p.fleeT = R(4, 7); p.spd = R(4.6, 5.4); p.vel.copy(p.dive).normalize(); } }
+      } else if (p.state === 'cop') {
+        speed = this.copThink(p, dt);
       } else if (p.state === 'flee') {
         p.fleeT -= dt; const wob = Math.sin(this.time * 2 + p.seed * 9) * 0.4; const a = Math.atan2(p.vel.x, p.vel.z) + wob * dt;
         p.vel.set(Math.sin(a), 0, Math.cos(a)); p.yaw += angDiff(a, p.yaw) * Math.min(1, dt * 8);
@@ -305,10 +330,39 @@ export class Peds {
       p.t += dt;
       if (!far || (this.time * 10 + p.seed * 10) % 3 < 1) {
         _f.set(Math.sin(p.yaw) * p.walk, 0, Math.cos(p.yaw) * p.walk);
-        p.av.animate(far ? dt * 3 : dt, p.walk, { grounded: true, aiming: false, pitch: 0, vel: _f, vy: 0, crouch: p.state === 'dive' });
+        p.av.animate(far ? dt * 3 : dt, p.walk, { grounded: true, aiming: p.state === 'cop' && p.aim > 0, pitch: p.state === 'cop' ? p.aim : 0, vel: _f, vy: 0, crouch: p.state === 'dive' });
       }
       p.sk.castShadow = !far;
     }
+  }
+
+  /** an officer on foot: run at the target, stop at pistol range, aim and fire when there is a clear line */
+  private copThink(p: Ped, dt: number) {
+    const T = this.H.copTarget?.();
+    if (!T) { p.av.setWeapon(null); this.rejoin(p); return 0; }
+    const dx = T.pos.x - p.pos.x, dz = T.pos.z - p.pos.z; const d = Math.hypot(dx, dz);
+    const want = Math.atan2(dx, dz); p.yaw += angDiff(want, p.yaw) * Math.min(1, dt * 7);
+    // line of sight, a few times a second
+    p.losT -= dt;
+    if (p.losT <= 0) { p.losT = 0.25; _v.set(p.pos.x, p.pos.y + 1.5, p.pos.z); _s.set(dx, T.pos.y + 1 - (p.pos.y + 1.5), dz).normalize(); p.los = !this.H.phys.ray(_v, _s, Math.max(0, d - 1.5), groups(G.PED, G.WORLD)); }
+    // one star: walk up and make an arrest; two or more: keep pistol range and shoot
+    const range = !T.shoot ? 1.3 : T.inCar ? 22 : 14;
+    let speed = 0;
+    if (d > range || !p.los) {
+      const ok = this.move(p, Math.sin(p.yaw) * p.spd * dt, Math.cos(p.yaw) * p.spd * dt); speed = ok ? p.spd : 0;
+      if (!ok) p.yaw += (p.seed > 0.5 ? 1 : -1) * dt * 3;
+    }
+    p.aim = T.shoot && p.los && d < 45 ? Math.atan2(T.pos.y + 1 - (p.pos.y + 1.45), d) : 0;
+    p.fireT -= dt;
+    if (T.shoot && p.los && d < 45 && p.fireT <= 0) {
+      p.fireT = R(0.55, 1.2) * (d > range ? 1.6 : 1);
+      const hit = Math.random() < Math.max(0.1, 0.42 - d * 0.01) * (T.inCar ? 0.7 : 1) * (speed > 0 ? 0.6 : 1);
+      _v.set(p.pos.x + Math.sin(p.yaw) * 0.55, p.pos.y + 1.4, p.pos.z + Math.cos(p.yaw) * 0.55);
+      _w.set(T.pos.x + (hit ? 0 : R(-1.5, 1.5)), T.pos.y + (hit ? 1 : R(0.2, 2.2)), T.pos.z + (hit ? 0 : R(-1.5, 1.5)));
+      this.H.copShoot?.(_v, _w, hit); p.av.fire(0.35);
+    }
+    if (Math.random() < dt * 0.15) this.say(p, pick(COP_SHOUTS));
+    return speed;
   }
 
   /** move by (dx, dz) unless that walks into a building */

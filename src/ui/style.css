@@ -159,3 +159,13 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius:
 .pop { font: 800 17px/1.2 system-ui, sans-serif; color: #fff; text-shadow: 0 2px 5px rgba(0,0,0,.85); animation: popin 1.5s ease forwards; }
 .pop.good { color: #5cff8a; } .pop.hit { color: #ff8a5a; }
 @keyframes popin { 0% { transform: translateX(20px) scale(1.25); opacity: 0; } 10% { transform: none; opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-10px); } }
+
+/* wanted level */
+#hud-wanted { display: flex; justify-content: flex-end; gap: 3px; height: 0; overflow: hidden; opacity: 0; transition: opacity .3s ease, height .3s ease; }
+#hud-wanted.on { height: 26px; opacity: 1; margin-bottom: 2px; }
+#hud-wanted i { width: 22px; height: 22px; background: rgba(255, 255, 255, .16); clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+#hud-wanted i.lit { background: #f4f4f4; filter: drop-shadow(0 0 3px rgba(0, 0, 0, .6)); }
+#hud-wanted.flash i.lit { animation: wantedBlink .7s steps(2, start) infinite; }
+@keyframes wantedBlink { to { background: rgba(255, 255, 255, .25); } }
+.toast.radio { border-color: rgba(90, 140, 255, .6); font-family: ui-monospace, monospace; font-size: 13px; }
+#hud-dead.busted h1 { color: #6ea0ff; }

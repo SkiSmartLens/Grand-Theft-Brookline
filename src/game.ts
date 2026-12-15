@@ -32,6 +32,7 @@ import { Peds } from './npc/peds';
 import { Cred } from './npc/cred';
 import { Roads } from './npc/roads';
 import { Traffic } from './npc/traffic';
+import { Police } from './npc/police';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -141,6 +142,10 @@ export class Game {
       onDrop: (x, y, z, amount) => this.makePickup(x, y + 0.45, z, amount),
       onCloseCall: () => this.cred.add('CLOSE CALL', undefined, 10 * (this.cred.combo + 1)),
       onHit: (killed) => { this.hud.hitMarker(); if (this.car && killed) this.cred.add('HIT'); },
+      onCrime: (kind, at) => this.police?.crime(kind, at),
+      copTarget: () => { const P = this.player; if (!this.police || this.police.level === 0 || P.dead || this.bustedT > 0) return null; return { pos: this.car ? this.car.pos() : P.feet(), inCar: !!this.car, shoot: this.police.level >= 2 }; },
+      copShoot: (from, to, hit) => this.copShot(from, to, hit),
+      gunModel: () => weaponModel('pistol'),
     });
     this.peds.setQuality(this.settings.quality);
     // moving traffic: real cars with simple drivers; press F beside one to drag the driver out
@@ -148,10 +153,17 @@ export class Game {
       phys: this.phys, roads: this.roads, camera: this.gfx.camera,
       makeCar: (type, x, z, rot) => { const t = TYPE_BY_ID[type]; if (t === undefined) return null; const y = this.groundY(x, z); if (!isFinite(y)) return null; const v = new Vehicle(this.phys, t, x, y + 0.35, z, rot, { id: this.newVid() }); this.addVehicle(v); return v; },
       removeCar: (v) => { if (v !== this.car) this.removeVehicle(v); },
-      people: () => this.peds.standing(), driverFigure: () => this.peds.driverFigure(),
+      people: () => this.peds.standing(), driverFigure: (cop) => this.peds.driverFigure(cop),
       insideBuilding: (x, z) => this.insideBuilding(x, z),
     });
     this.traffic.setQuality(this.settings.quality);
+    // the wanted level: police cruisers and officers on foot
+    this.police = new Police({
+      phys: this.phys, traffic: this.traffic, peds: this.peds, roads: this.roads,
+      player: () => ({ pos: this.player.feet(), vel: this.player.vel, car: this.car, dead: this.player.dead }),
+      toast: (t, k) => this.hud.toast(t, k), stars: (n, f) => this.hud.wanted(n, f), carName: (v) => carLabel(v.T.id),
+      busted: (fine) => this.busted(fine),
+    });
     this.cred = new Cred(this.hud, (amt, n) => { this.earn('stunt', amt); this.hud.toast(`Combo x${n}: +$${amt}`, 'good'); });
     this.store.on((p) => {
       this.player.avatar.dress(lookFromEquip(p.equip));
@@ -315,7 +327,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -430,7 +442,7 @@ export class Game {
     for (const h of this.homes) h.update(this.gfx.nightness);
     this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
     this.updateWrecks(dt);
-    if (!this.waitGround) { this.peds.update(dt, focus); this.traffic.update(dt, focus, this.car); }
+    if (!this.waitGround) { this.peds.update(dt, focus); this.traffic.update(dt, focus, this.car); this.police.update(dt); this.updateBusted(dt); this.audio.siren(this.sirenLevel(focus)); }
     this.cred.update(dt);
     this.updatePickups(dt, focus);
     this.updateEconomy(dt);
@@ -466,7 +478,9 @@ export class Game {
     const blips: Blip[] = [];
     if (this.shopAt) blips.push({ x: this.shopAt.x, z: this.shopAt.z, color: '#3fe07a', label: 'Shop', size: 6 });
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
-    for (const v of this.vehicles.values()) if (!v.remote && v !== this.car) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
+    for (const v of this.vehicles.values()) if (!v.remote && v !== this.car && !v.auto) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
+    // police: flashing red and blue while the chase is on
+    if (this.police.level > 0) { const c = Math.floor(this.time * 4) % 2 ? '#ff3b3b' : '#3b7bff'; for (const d of this.traffic.cops()) blips.push({ x: d.v.pos().x, z: d.v.pos().z, color: c, size: 5 }); for (const o of this.peds.cops()) blips.push({ x: o.pos.x, z: o.pos.z, color: c, size: 3 }); }
     for (const r of this.remotes.values()) blips.push({ x: r.avatar.root.position.x, z: r.avatar.root.position.z, color: '#ff5a5a', label: r.name, size: 5 });
     for (const id of p.owned) { const sh = ITEM[id]?.data?.safehouse as string | undefined; if (sh && SAFEHOUSES[sh]) blips.push({ x: SAFEHOUSES[sh].x, z: SAFEHOUSES[sh].z, color: '#c58cff', label: SAFEHOUSES[sh].label, size: 6 }); }
     // heading: map rotates so the way we face points up. Forward on foot is (sin yaw, cos yaw); north is -z.
@@ -527,7 +541,7 @@ export class Game {
     const spread = (this.aiming ? 0.5 : 1.2) * (moving ? 1.6 : 1) * (P.crouch ? 0.7 : 1);
     this.audio.shot(d.sound);
     if (d.slot === 0) P.punchT = 0.3; else P.avatar.fire(d.recoil);
-    if (d.slot > 0) this.peds.panic(muzzle, 55);
+    if (d.slot > 0) { this.peds.panic(muzzle, 55); this.police.crime('gunfire', muzzle); }
     if (d.projectile) {
       const lob = d.projectile === 'grenade' ? aimDir.clone().add(new THREE.Vector3(0, 0.12, 0)).normalize() : aimDir;
       this.weapons.launchRocket(muzzle, lob, this.net.you || 'me', true, d.id);
@@ -537,7 +551,7 @@ export class Game {
       if (d.slot > 0) this.weapons.shotFx(d, muzzle, hits);
       const perPlayer = new Map<string, number>();
       for (const h of hits) {
-        if (h.kind === 'vehicle' && h.id) { const v = this.vehicles.get(h.id); if (v && !v.remote) { v.damage(d.dmg * 0.18); this.carCheck(v); } }
+        if (h.kind === 'vehicle' && h.id) { const v = this.vehicles.get(h.id); if (v && !v.remote) { v.damage(d.dmg * 0.18); this.carCheck(v); if (v.T.id === 'police' && v !== this.car) this.police.crime('shootCop', h.point); } }
         if (h.kind === 'player' && h.id) perPlayer.set(h.id, (perPlayer.get(h.id) ?? 0) + 1);
         if (h.kind === 'ped' && h.ped) this.peds.hurt(h.ped as any, d.dmg, aimDir, true, d.slot === 0 ? 2 : Math.min(6, d.dmg * 0.08));
       }
@@ -616,6 +630,31 @@ export class Game {
     }
     for (const v of this.vehicles.values()) if (!v.dead && !v.remote && v.health < 35) { v.smokeT -= dt; if (v.smokeT <= 0) { v.smokeT = 0.3; const f = new THREE.Vector3(v.T.L * 0.38, 0.9, 0).applyQuaternion(v.group.quaternion).add(v.pos()); this.weapons.puff(f, 0.3, 2, 0x8a8a8a); } }
   }
+  /** an officer's pistol shot at the player: tracer, sound, and damage when it hits */
+  private copShot(from: THREE.Vector3, to: THREE.Vector3, hit: boolean) {
+    const d = WEAPONS.pistol; const dir = to.clone().sub(from); const L = dir.length(); dir.divideScalar(L || 1);
+    let point = to.clone(); let kind: Hit['kind'] = hit ? (this.car ? 'vehicle' : 'player') : 'none';
+    if (!hit) { const r = this.phys.ray(from, dir, L + 25, groups(G.WORLD | G.VEH | G.PROP, 0xffff)); if (r) { point.set(r.p.x, r.p.y, r.p.z); kind = 'world'; } else point = from.clone().addScaledVector(dir, L + 25); }
+    this.weapons.shotFx(d, from, [{ kind, point, normal: dir.clone().negate() }]);
+    this.audio.shot('pistol', from.distanceTo(this.gfx.camera.position));
+    if (!hit) return;
+    if (this.car) { this.car.damage(2.2); this.carCheck(this.car); } else { this.hurtMe(3 + this.police.level * 1.2); }
+  }
+  /** how loud the nearest siren is */
+  private sirenLevel(at: THREE.Vector3) {
+    let best = 0; for (const d of this.traffic.cops()) if (d.v.siren) best = Math.max(best, 1 - d.v.pos().distanceTo(at) / 220);
+    return Math.max(0, best);
+  }
+  /** one star, on foot, an officer beside you: pay a fine and start over */
+  private busted(fine: number) {
+    if (this.car) this.exitCar(true);
+    const paid = Math.min(fine, Math.floor(this.store.profile.money)); if (paid > 0) this.store.earnLocal(-paid, 0);
+    this.bustedT = 3; this.hud.dead(true, 'BUSTED', paid > 0 ? 'Fine paid: ' + paid + ' dollars.' : 'Booked and released.');
+  }
+  private updateBusted(dt: number) {
+    if (this.bustedT <= 0) return; this.bustedT -= dt;
+    if (this.bustedT <= 0) { this.hud.dead(false); this.respawn(); }
+  }
   hurtMe(n: number) { if (n <= 0 || this.player.dead) return; this.player.hurt(n); }
 
   // ------------------------------------------------------------------ vehicles
@@ -652,6 +691,7 @@ export class Game {
     this.peds.ejected(door.x, door.z, away);
     this.peds.panic(door, 20);
     this.hud.toast('You pulled the driver out of the ' + carLabel(v.T.id) + '.');
+    this.police.crime('jack', door);
     this.audio.crash(4);
   }
   private enterCar(v: Vehicle) {
@@ -729,7 +769,7 @@ export class Game {
     }
   }
   private respawn() {
-    const P = this.player; this.deadT = 0; this.hud.dead(false);
+    const P = this.player; this.deadT = 0; this.hud.dead(false); this.police.clear();
     P.dead = false; P.health = 100; P.armor = 0;
     let at: { x: number; z: number; yaw: number } = { x: this.home.x, z: this.home.z, yaw: this.homeYaw };
     for (const id of this.store.profile.owned) { const sh = ITEM[id]?.data?.safehouse as string | undefined; if (sh && SAFEHOUSES[sh]) { const s = this.nearestStreet(SAFEHOUSES[sh].x, SAFEHOUSES[sh].z, 200); if (s) at = { x: s.x, z: s.z, yaw: Math.PI / 2 - s.dir }; } }

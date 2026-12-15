@@ -12,7 +12,7 @@ export class Hud {
     this.el = document.createElement('div'); this.el.id = 'hud';
     this.el.innerHTML = `
       <div id="hud-tl"><div id="hud-loc"></div><div id="hud-clock"></div></div>
-      <div id="hud-tr"><div id="hud-money">$0</div><div id="hud-lvl"></div><div id="hud-wep"><span id="hud-wname"></span><span id="hud-ammo"></span></div>
+      <div id="hud-tr"><div id="hud-wanted"><i></i><i></i><i></i><i></i><i></i></div><div id="hud-money">$0</div><div id="hud-lvl"></div><div id="hud-wep"><span id="hud-wname"></span><span id="hud-ammo"></span></div>
         <div class="hud-bar hp"><b id="hud-hp"></b></div><div class="hud-bar ar"><b id="hud-ar"></b></div></div>
       <canvas id="hud-mini" width="220" height="220"></canvas>
       <div id="hud-speed"><b id="hud-kmh">0</b><span>mph</span><div id="hud-nitro"><b></b></div></div>
@@ -40,7 +40,17 @@ export class Hud {
   /** the running combo and its cash, or null to hide it */
   combo(t: string | null, kind = '') { const c = this.el.querySelector('#hud-combo') as HTMLElement; c.textContent = t ?? ''; c.className = t ? 'on ' + kind : kind; }
   hitMarker() { const h = this.el.querySelector('#hud-hit') as HTMLElement; h.classList.remove('on'); void h.offsetWidth; h.classList.add('on'); }
-  dead(v: boolean) { this.el.querySelector('#hud-dead')!.classList.toggle('hidden', !v); }
+  dead(v: boolean, title = 'WASTED', sub = 'Respawning…') {
+    const el = this.el.querySelector('#hud-dead')!; el.classList.toggle('hidden', !v); el.classList.toggle('busted', title === 'BUSTED');
+    if (v) { el.querySelector('h1')!.textContent = title; el.querySelector('p')!.textContent = sub; }
+  }
+  private wantedN = -1; private wantedF = false;
+  /** wanted stars, top right; they blink while the police have lost sight of you */
+  wanted(n: number, flash: boolean) {
+    if (n === this.wantedN && flash === this.wantedF) return; this.wantedN = n; this.wantedF = flash;
+    const w = this.el.querySelector('#hud-wanted') as HTMLElement; w.classList.toggle('on', n > 0); w.classList.toggle('flash', flash);
+    w.querySelectorAll('i').forEach((s, i) => s.classList.toggle('lit', i < n));
+  }
   net(t: string) { (this.el.querySelector('#hud-net') as HTMLElement).textContent = t; }
 
   set(s: { money: number; level: number; hp: number; ar: number; weapon: string; ammo: string; loc: string; clock: string; speed: number | null; nitro: number | null; aiming: boolean; scoped: boolean; fps?: number }) {

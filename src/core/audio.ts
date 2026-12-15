@@ -38,6 +38,18 @@ export class Audio {
   crash(v: number) { this.burst(0.5, 700, 0.5, Math.min(1.2, v * 0.08)); this.thump(90, 40, 0.3, Math.min(1, v * 0.06)); }
   /** a building coming down: long low roar with crunches */
   rumble(dist = 0) { const f = 1 / (1 + dist * 0.012); this.burst(4.5, 160, 0.5, 1.6 * f); this.thump(48, 22, 3.8, 1.5 * f); for (let i = 0; i < 6; i++) this.burst(0.5, 1400, 0.4, 0.35 * f, 'bandpass', 0.3 + i * 0.45); }
+  private sir?: { o: OscillatorNode; g: GainNode; lfo: OscillatorNode };
+  /** a wailing police siren; `level` 0 to 1 is how close the nearest cruiser is */
+  siren(level: number) {
+    const C = this.ctx; if (!C) return;
+    if (!this.sir) {
+      if (level <= 0) return;
+      const o = C.createOscillator(); o.type = 'triangle'; o.frequency.value = 900; const lfo = C.createOscillator(); lfo.frequency.value = 0.35; const lg = C.createGain(); lg.gain.value = 380;
+      lfo.connect(lg).connect(o.frequency); const f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1000; f.Q.value = 0.8; const g = C.createGain(); g.gain.value = 0;
+      o.connect(f).connect(g).connect(this.master); o.start(); lfo.start(); this.sir = { o, g, lfo };
+    }
+    this.sir.g.gain.setTargetAtTime(Math.min(1, level) ** 1.5 * 0.08, C.currentTime, 0.2);
+  }
   engine(on: boolean, rpm = 0, load = 0) {
     const C = this.ctx; if (!C) return;
     if (!this.eng) {
