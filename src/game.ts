@@ -12,6 +12,7 @@ import { Physics, RAPIER, G, groups } from './physics/physics';
 import { Streamer, ParkedCar } from './world/streamer';
 import { HomeModel, HomeSite } from './world/homes';
 import { virtualLight, lightPool } from './render/lightPool';
+import { glow } from './render/glowPools';
 import { Region } from './world/region';
 import { Showcase } from './world/showcase';
 import { Demolition } from './world/demolition';
@@ -472,7 +473,7 @@ export class Game {
     // ---- world
     const focus = this.car ? this.car.pos() : P.pos;
     this.streamer.update(focus, dt, this.gfx.nightness, U.time.value);
-    this.gfx.update(dt, focus); lightPool?.update(dt, this.gfx.camera.position);
+    this.gfx.update(dt, focus); lightPool?.update(dt, this.gfx.camera.position); glow.update(dt, this.gfx.camera.position, this.gfx.nightness);
     for (const h of this.homes) h.update(this.gfx.nightness);
     this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
     this.updateWrecks(dt);

@@ -1,7 +1,7 @@
 // Renderer, sky, sun, image-based lighting, post-processing, day/night and weather.
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, VignetteEffect, BrightnessContrastEffect, HueSaturationEffect } from 'postprocessing';
+import { BloomEffect, EffectComposer, EffectPass, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, VignetteEffect, BrightnessContrastEffect, HueSaturationEffect, Effect, BlendFunction } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { U } from './materials';
 import { LightPool, setLightPool } from './lightPool';
@@ -31,6 +31,20 @@ const WX: Record<Weather, { cloud: number; fog: number; wet: number; rain: numbe
   fog: { cloud: 0.6, fog: 0.0028, wet: 0.35, rain: 0, snow: 0, dim: 0.6, wind: 0.15 },
 };
 
+/** film-style grade in linear light before tone mapping: warm white balance, slightly
+ *  lifted warm shadows and a little extra punch in the midtones (the "GTA" look) */
+class GradeEffect extends Effect {
+  constructor() {
+    super('Grade', `uniform vec3 uGain;uniform float uNight;
+void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
+  vec3 c=inputColor.rgb*uGain;float l=dot(c,vec3(.2126,.7152,.0722));
+  vec3 shadowTint=mix(vec3(1.06,1.,.9),vec3(.9,.96,1.12),uNight);
+  c=mix(c*shadowTint,c,smoothstep(0.,.35,l));
+  c=max(vec3(0.),l+(c-l)*1.08);
+  outputColor=vec4(c,inputColor.a);}`, { blendFunction: BlendFunction.NORMAL, uniforms: new Map<string, THREE.Uniform<any>>([['uGain', new THREE.Uniform(new THREE.Vector3(1.05, 1, 0.9))], ['uNight', new THREE.Uniform(0)]]) });
+  }
+}
+
 export class Gfx {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
@@ -38,7 +52,7 @@ export class Gfx {
   composer!: EffectComposer;
   sun = new THREE.DirectionalLight(0xffffff, 3);
   moon = new THREE.DirectionalLight(0x9fb4ff, 0);
-  hemi = new THREE.HemisphereLight(0xbfd8ff, 0x4a4436, 0.6);
+  hemi = new THREE.HemisphereLight(0xbfd8ff, 0x5a4c3a, 0.6);
   sky = new Sky();
   stars!: THREE.Points;
   clouds!: THREE.Mesh;
@@ -51,6 +65,7 @@ export class Gfx {
   private lastSunDir = new THREE.Vector3();
   private n8ao: any = null;
   private bloom!: BloomEffect;
+  private grade = new GradeEffect();
   hours = 15.5;            // time of day
   timeScale = 60;          // game seconds per real second (1 day = 24 min)
   weather: Weather = 'clear';
@@ -82,7 +97,7 @@ export class Gfx {
     this.scene.add(this.sky);
     this.envSky.scale.setScalar(1000);
     this.envScene.add(this.envSky);
-    const envGround = new THREE.Mesh(new THREE.CircleGeometry(900, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3d4038 }));
+    const envGround = new THREE.Mesh(new THREE.CircleGeometry(900, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x5a5246 }));
     envGround.position.y = -20; this.envScene.add(envGround);
 
     // lights
@@ -143,7 +158,7 @@ export class Gfx {
     const grade = new HueSaturationEffect({ saturation: 0.16 });
     const bc = new BrightnessContrastEffect({ contrast: 0.13, brightness: -0.01 });
     const vig = new VignetteEffect({ offset: 0.32, darkness: 0.42 });
-    const effects: any[] = [this.bloom, tone, grade, bc, vig];
+    const effects: any[] = [this.grade, this.bloom, tone, grade, bc, vig];
     if (this.settings.antialias) effects.push(new SMAAEffect({ preset: q === 'ultra' ? SMAAPreset.ULTRA : SMAAPreset.HIGH }));
     this.composer.addPass(new EffectPass(this.camera, ...effects));
   }
@@ -186,8 +201,8 @@ export class Gfx {
     this.sun.intensity = 3.9 * day * dim * clamp(this.sunDir.y * 6, 0, 1);
     this.sun.castShadow = this.settings.shadows && this.sun.intensity > 0.05;
     this.moon.intensity = 0.22 * (1 - day) * (1 - this.wx.cloud * 0.7);
-    this.hemi.intensity = lerp(0.05, 0.42, day) * lerp(1, 0.75, this.wx.cloud);
-    this.hemi.color.setRGB(lerp(0.25, 0.72, day), lerp(0.3, 0.82, day), lerp(0.5, 1, day));
+    this.hemi.intensity = lerp(0.11, 0.42, day) * lerp(1, 0.75, this.wx.cloud);
+    this.hemi.color.setRGB(lerp(0.25, 0.8, day), lerp(0.3, 0.84, day), lerp(0.5, 0.92, day));
 
     // shadow camera follows the focus, snapped to texels to stop shimmering
     const R = this.shadowRadius, texel = (2 * R) / this.sun.shadow.mapSize.x;
@@ -225,9 +240,11 @@ export class Gfx {
       const rt = this.pmrem.fromScene(this.envScene as any, 0, 1, 2000);
       this.envRT?.dispose(); this.envRT = rt;
       this.scene.environment = rt.texture;
-      this.scene.environmentIntensity = lerp(0.08, 0.6, day) * lerp(1, 0.7, this.wx.cloud);
+      this.scene.environmentIntensity = lerp(0.13, 0.6, day) * lerp(1, 0.7, this.wx.cloud);
     }
     this.bloom.intensity = lerp(0.22, 1.3, this.nightness);
+    { const gu = this.grade.uniforms; (gu.get('uNight')!.value as any) = this.nightness; const g = gu.get('uGain')!.value as THREE.Vector3; const w = clamp(1 - this.sunDir.y / 0.5, 0, 1) * day;
+      g.set(lerp(1.05, 1.1, w), lerp(1, 0.98, w), lerp(0.9, 0.8, w)).lerp(new THREE.Vector3(0.92, 0.97, 1.08), this.nightness); }
     if (this.n8ao) this.n8ao.configuration.color = new THREE.Color(0, 0, 0);
   }
 

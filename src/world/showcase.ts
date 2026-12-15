@@ -6,6 +6,7 @@
 // parking meters, benches, trash cans, bike racks and hydrants.
 import * as THREE from 'three';
 import { virtualLight } from '../render/lightPool';
+import { glow } from '../render/glowPools';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Physics, G, groups, RAPIER, quatY } from '../physics/physics';
 import { Terrain } from './terrain';
@@ -200,6 +201,8 @@ export class Showcase {
     inst(lamp.pole, lampM, sets.lamp); inst(lamp.head, this.lampHeads, sets.lamp, false);
     // a few real lights at the lamps nearest the start, so the corner glows at night
     const v = new THREE.Vector3();
+    for (const m of sets.lamp) { v.setFromMatrixPosition(m); glow.extra.push({ x: v.x, y: v.y + 3.9, z: v.z, s: 24 }); }
+    for (const f of this.fronts) glow.extra.push({ x: f.x + f.fx * 0.4, y: f.y + 2.2, z: f.z + f.fz * 0.4, s: 40 + 16 });
     sets.lamp.map((m) => v.setFromMatrixPosition(m).clone()).sort((a, b) => Math.hypot(a.x - C.x, a.z - C.z) - Math.hypot(b.x - C.x, b.z - C.z)).slice(0, 6)
       .forEach((p) => { const l = new THREE.PointLight(0xffd6a0, 0, 22, 2); l.position.set(p.x, p.y + 3.9, p.z); virtualLight(l, this.group); this.lights.push(l); });
   }

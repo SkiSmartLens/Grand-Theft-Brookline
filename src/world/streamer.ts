@@ -6,6 +6,7 @@ import { U, buildingMaterial, groundMaterial, markMaterial, fenceMaterial, folia
 import { Terrain } from './terrain';
 import { unpack } from '../core/binfmt';
 import { Physics, RAPIER, quatY } from '../physics/physics';
+import { glow } from '../render/glowPools';
 import { treeModels, farTree, leafTexture, lampModel, signalModel, propModels, PROP_SOLID } from './props';
 import { CAR_TYPES, buildCarModel, wheelGeo, paintMaterial, glassMat, trimMat } from '../vehicles/carModels';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -209,6 +210,7 @@ export class Streamer {
     const count = (k: string) => ready.reduce((a, t) => a + t.data[k].length / 6, 0);
     const nt = count('iTree'); for (let i = 0; i < 4; i++) for (const sh of ['', 'n']) { this.pools['trunk' + sh + i].begin(nt); this.pools['leaf' + sh + i].begin(nt); } this.pools.farTree.begin(nt);
     const nl = count('iLamp'); this.pools.lamp.begin(nl); this.pools.lampHead.begin(nl);
+    glow.lamps.length = 0;
     const ns = count('iSig'); for (const k of ['sig', 'sig_red', 'sig_amber', 'sig_green']) this.pools[k].begin(ns);
     for (const p of this.propPools) p.begin(count('iProp'));
     { const n = count('iCar'); for (const c of this.carPools) { c.paint.begin(n); c.glass.begin(n); c.trim.begin(n); } this.farCars.begin(n); }
@@ -222,7 +224,7 @@ export class Streamer {
         else this.pools.farTree.push(x, y, z, r, s);
       }
       const lp = D.iLamp as Float32Array;
-      for (let i = 0; i < lp.length; i += 6) { this.pools.lamp.push(lp[i], lp[i + 1], lp[i + 2], lp[i + 3]); this.pools.lampHead.push(lp[i], lp[i + 1], lp[i + 2], lp[i + 3]); }
+      for (let i = 0; i < lp.length; i += 6) { this.pools.lamp.push(lp[i], lp[i + 1], lp[i + 2], lp[i + 3]); this.pools.lampHead.push(lp[i], lp[i + 1], lp[i + 2], lp[i + 3]); glow.lamps.push({ x: lp[i], y: lp[i + 1] + 3.9, z: lp[i + 2], s: 24 }); }
       const sg = D.iSig as Float32Array;
       for (let i = 0; i < sg.length; i += 6) for (const k of ['sig', 'sig_red', 'sig_amber', 'sig_green']) this.pools[k].push(sg[i], sg[i + 1], sg[i + 2], sg[i + 3]);
       for (const p of t.props) this.propPools[p.k]?.push(p.x, p.y, p.z, p.rot);

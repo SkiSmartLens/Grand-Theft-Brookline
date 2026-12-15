@@ -2,6 +2,7 @@
 // puddles, snow) is computed in the shaders, so the world needs no texture downloads.
 import * as THREE from 'three';
 import { TEXU } from './textures';
+import { GU, GLOW_GLSL } from './glowPools';
 import { BUMPF, FACADE, GROUND, NOISE } from './glsl';
 
 /** shared uniforms driven by the sky / weather system */
@@ -16,20 +17,21 @@ export function buildingMaterial(opts: { far?: boolean } = {}) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.FrontSide, envMapIntensity: 0.6 });
   m.onBeforeCompile = (sh: Shader) => {
     sh.uniforms.uNight = U.night; sh.uniforms.uSnow = U.snow; sh.uniforms.uTileMask = U.tileMask;
+    Object.assign(sh.uniforms, GU);
     sh.vertexShader = 'attribute vec2 aWall;attribute vec4 aInfo;attribute float aBase;varying vec2 vWall;varying vec4 vInfo;varying vec3 vWP;varying vec3 vWN;varying float vBase;\n'
       + (opts.far ? 'uniform sampler2D uTileMask;\n' : '')
       + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 vWall=aWall;vInfo=aInfo;vBase=aBase;vWP=(modelMatrix*vec4(transformed,1.0)).xyz;vWN=normalize(mat3(modelMatrix)*objectNormal);`)
         .replace('#include <project_vertex>', opts.far ? `#include <project_vertex>
 {ivec2 tc=ivec2(floor(aBase/500.),floor(aWall.y/500.));if(tc.x>=0&&tc.y>=0&&tc.x<32&&tc.y<32&&texelFetch(uTileMask,tc,0).r>.5)gl_Position=vec4(2.,2.,2.,1.);}` : '#include <project_vertex>');
-    sh.fragmentShader = 'uniform float uNight;uniform float uSnow;varying vec2 vWall;varying vec4 vInfo;varying vec3 vWP;varying vec3 vWN;varying float vBase;\n' + NOISE + BUMPF
+    sh.fragmentShader = 'uniform float uNight;uniform float uSnow;varying vec2 vWall;varying vec4 vInfo;varying vec3 vWP;varying vec3 vWN;varying float vBase;\n' + NOISE + BUMPF + GLOW_GLSL
       + 'float pRough=.85,pMetal=0.,pH=0.;vec3 pEmis=vec3(0.);\n'
       + sh.fragmentShader
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + (opts.far ? FAR_FACADE : FACADE))
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=pRough;')
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor=pMetal;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=bumpN(normal,pH,-vViewPosition,faceDirection);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=pEmis;');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=pEmis;if(uGlowOn>0.)totalEmissiveRadiance+=diffuseColor.rgb*glowAt(vWP,normalize(vWN));');
   };
   m.customProgramCacheKey = () => (opts.far ? 'gtb-bld-far' : 'gtb-bld');
   return m;
@@ -56,15 +58,16 @@ export function groundMaterial() {
     'else {float wv=vnoise(p*.35+uTime*.15)+vnoise(p*1.3-uTime*.25)*.5;c=vec3(.025,.05,.06)+vec3(.01,.02,.02)*wv;pRough=.04;pEnv=2.2;pH=wv*.02;}');
   m.onBeforeCompile = (sh: Shader) => {
     sh.uniforms.uNight = U.night; sh.uniforms.uSnow = U.snow; sh.uniforms.uWet = U.wet; sh.uniforms.uTime = U.time; Object.assign(sh.uniforms, TEXU);
+    Object.assign(sh.uniforms, GU);
     sh.vertexShader = 'attribute float aKind;varying float vKind;varying vec3 vWP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind=aKind;vWP=(modelMatrix*vec4(transformed,1.0)).xyz;');
-    sh.fragmentShader = 'uniform float uNight;uniform float uSnow;uniform float uWet;uniform float uTime;varying float vKind;varying vec3 vWP;\nuniform sampler2D tGrass;uniform sampler2D tAsph;uniform sampler2D tConc;uniform vec3 uTexOn;uniform vec3 uTexM;\n' + NOISE + BUMPF
+    sh.fragmentShader = 'uniform float uNight;uniform float uSnow;uniform float uWet;uniform float uTime;varying float vKind;varying vec3 vWP;\nuniform sampler2D tGrass;uniform sampler2D tAsph;uniform sampler2D tConc;uniform vec3 uTexOn;uniform vec3 uTexM;\n' + NOISE + BUMPF + GLOW_GLSL
       + 'vec3 texA(sampler2D t,vec2 p,float m,float n){vec3 a=texture2D(t,p/m).rgb;vec3 b=texture2D(t,p/(m*2.7)+vec2(.37,.71)).rgb;return mix(a,b,smoothstep(.3,.7,n)*.6);}\n'
       + 'float pRough=.9;float pSpark=0.;float pH=0.;float pEnv=1.;\n'
       + sh.fragmentShader
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + ground)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=pRough;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=bumpN(normal,pH,-vViewPosition,faceDirection);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=vec3(pSpark)*.5;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=vec3(pSpark)*.5;if(uGlowOn>0.)totalEmissiveRadiance+=diffuseColor.rgb*glowAt(vWP,vec3(0.,1.,0.))*(1.+(1.-pRough)*1.5);')
         .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#ifdef USE_ENVMAP\nradiance*=pEnv;\n#endif');
   };
   m.customProgramCacheKey = () => 'gtb-ground';

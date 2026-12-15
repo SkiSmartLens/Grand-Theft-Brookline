@@ -160,6 +160,60 @@ export const LC_KIND: Record<string, number> = { lc_road: 1, lc_walk: 2, lc_park
 const LC_Y: Record<string, number> = { lc_road: 0.03, lc_walk: 0.16, lc_park: 0.012, lc_wood: 0.014, lc_golf: 0.016, lc_green: 0.02, lc_cem: 0.013, lc_pitch: 0.022, lc_lot: 0.026, lc_sand: 0.024, lc_path: 0.028, lc_rail: 0.035, lc_platform: 0.38, lc_water: -0.25 };
 const MKC = [srgb(0xe0b03a), srgb(0xeeeeea), srgb(0xeeeeea), srgb(0xf0f0ee), srgb(0xf0f0ee)], MKW = [0.13, 0.13, 0.13, 0.55, 0.4];
 
+// ---------------------------------------------------------------- sidewalks in front of buildings
+// Some of the map data paints the roadway right up to shop fronts. Wherever a wall faces a street
+// (road a little way out and further out), lay a sidewalk strip along it with a curb at its edge.
+const WALK_W = 3.2;
+function frontWalks(tris: number[][][], kinds: number[], foots: number[][][]) {
+  const C = 8, grid = new Map<number, number[]>();
+  const key = (i: number, j: number) => i * 100003 + j;
+  tris.forEach((t, n) => {
+    if (kinds[n] !== LC_KIND.lc_road) return;
+    let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
+    for (const q of t) { mnx = Math.min(mnx, q[0]); mxx = Math.max(mxx, q[0]); mnz = Math.min(mnz, q[1]); mxz = Math.max(mxz, q[1]); }
+    for (let j = Math.floor(mnz / C); j <= Math.floor(mxz / C); j++) for (let i = Math.floor(mnx / C); i <= Math.floor(mxx / C); i++) {
+      const k = key(i, j); let l = grid.get(k); if (!l) grid.set(k, (l = [])); l.push(n);
+    }
+  });
+  const inTri = (x: number, z: number, t: number[][]) => {
+    const s1 = (t[1][0] - t[0][0]) * (z - t[0][1]) - (t[1][1] - t[0][1]) * (x - t[0][0]);
+    const s2 = (t[2][0] - t[1][0]) * (z - t[1][1]) - (t[2][1] - t[1][1]) * (x - t[1][0]);
+    const s3 = (t[0][0] - t[2][0]) * (z - t[2][1]) - (t[0][1] - t[2][1]) * (x - t[2][0]);
+    return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+  };
+  const road = (x: number, z: number) => { const l = grid.get(key(Math.floor(x / C), Math.floor(z / C))); return !!l && l.some((n) => inTri(x, z, tris[n])); };
+  const out: number[][][] = [], curbs: number[] = [];
+  for (const R of foots) {
+    if (R.length < 3) continue;
+    for (let i = 0; i < R.length; i++) {
+      const a = R[i], b = R[(i + 1) % R.length]; const L = hyp(b[0] - a[0], b[1] - a[1]); if (L < 3) continue;
+      const dx = (b[0] - a[0]) / L, dz = (b[1] - a[1]) / L; let nx = dz, nz = -dx;
+      const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+      if (inPoly(mx + nx * 0.4, mz + nz * 0.4, R)) { nx = -nx; nz = -nz; }
+      // which stretches of this wall face a street
+      const ns = Math.max(2, Math.round(L / 1.5)); let run0 = -1;
+      const flush = (s0: number, s1: number) => {
+        const t0 = Math.max(0, (s0 - 0.5) / ns), t1 = Math.min(1, (s1 + 0.5) / ns); if ((t1 - t0) * L < 2) return;
+        const p0 = [a[0] + dx * t0 * L, a[1] + dz * t0 * L], p1 = [a[0] + dx * t1 * L, a[1] + dz * t1 * L];
+        const q0 = [p0[0] - nx * 0.15, p0[1] - nz * 0.15], q1 = [p1[0] - nx * 0.15, p1[1] - nz * 0.15];
+        const o0 = [p0[0] + nx * WALK_W, p0[1] + nz * WALK_W], o1 = [p1[0] + nx * WALK_W, p1[1] + nz * WALK_W];
+        out.push([q0, q1, o1], [q0, o1, o0]);
+        curbs.push(o0[0], o0[1], o1[0], o1[1]);
+      };
+      for (let sI = 0; sI <= ns; sI++) {
+        let ok = false;
+        if (sI < ns) {
+          const t = (sI + 0.5) / ns, x = a[0] + dx * t * L, z = a[1] + dz * t * L;
+          ok = road(x + nx * 1.2, z + nz * 1.2) && road(x + nx * 2.6, z + nz * 2.6) && road(x + nx * 6, z + nz * 6);
+        }
+        if (ok && run0 < 0) run0 = sI;
+        if (!ok && run0 >= 0) { flush(run0, sI - 1); run0 = -1; }
+      }
+    }
+  }
+  return { tris: out, curbs };
+}
+
 // ---------------------------------------------------------------- tile
 interface TileMsg { detail?: number[] | null; id: number; file: string; tx: number; tz: number; cx: number; cz: number; homes: number[][] }
 
@@ -192,6 +246,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
   const ranges: number[] = [];
   const bf = A.b_f as Float32Array, bi = A.b_i as Int32Array;
   const homeIdx = new Set<number>();
+  const foots: number[][][] = [];
   if (bf) {
     const ring = A.ring as Int32Array, pt = A.pt as Int16Array, ef = A.ef as Uint8Array, rect = A.rect as Float32Array;
     const nb = bf.length / 5;
@@ -214,6 +269,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
         rings.push([R, F]);
       }
       if (!rings.length || rings[0][0].length < 3) continue;
+      foots.push(rings[0][0]);
       // hand-built houses replace these buildings
       const c0 = rings[0][0].reduce((a, p) => [a[0] + p[0] / rings[0][0].length, a[1] + p[1] / rings[0][0].length], [0, 0]);
       if (tier === 2 && m.homes.some((hh) => Math.hypot(hh[0] - c0[0], hh[1] - c0[1]) < 3)) { homeIdx.add(k); continue; }
@@ -394,12 +450,17 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
       tris.push([[cx + lot[i + 1] / 10, cz + lot[i + 2] / 10], [cx + lot[i + 3] / 10, cz + lot[i + 4] / 10], [cx + lot[i + 5] / 10, cz + lot[i + 6] / 10]]);
       ys.push(k === 15 || k === 17 || k === 18 ? 0.045 : 0.055); kinds.push(k);
     }
+    const band = frontWalks(tris, kinds, foots);
+    for (const q of band.tris) { tris.push(q); ys.push(LC_Y.lc_walk); kinds.push(LC_KIND.lc_walk); }
     const P = new FB(200000), N = new FB(200000), K = new FB(70000);
     drape(tris, ys, kinds, P, N, K);
     // curbs: vertical strips between road and sidewalk, both faces
-    const c = A.curb as Int16Array;
-    if (c) for (let i = 0; i < c.length; i += 4) {
-      const X0 = cx + c[i] / 10, Z0 = cz + c[i + 1] / 10, X1 = cx + c[i + 2] / 10, Z1 = cz + c[i + 3] / 10; const L = hyp(X1 - X0, Z1 - Z0); if (L < 0.05) continue;
+    const c0 = A.curb as Int16Array;
+    const c = new Float32Array((c0 ? c0.length : 0) + band.curbs.length);
+    if (c0) for (let i = 0; i < c0.length; i += 2) { c[i] = c0[i] / 10; c[i + 1] = c0[i + 1] / 10; }
+    for (let i = 0; i < band.curbs.length; i += 2) { c[(c0 ? c0.length : 0) + i] = band.curbs[i] - cx; c[(c0 ? c0.length : 0) + i + 1] = band.curbs[i + 1] - cz; }
+    if (c.length) for (let i = 0; i < c.length; i += 4) {
+      const X0 = cx + c[i], Z0 = cz + c[i + 1], X1 = cx + c[i + 2], Z1 = cz + c[i + 3]; const L = hyp(X1 - X0, Z1 - Z0); if (L < 0.05) continue;
       const ns = Math.max(1, Math.ceil(L / 2.5)); const nx = -(Z1 - Z0) / L, nz = (X1 - X0) / L;
       for (let s = 0; s < ns; s++) {
         const xa = lerp(X0, X1, s / ns), za = lerp(Z0, Z1, s / ns), xb = lerp(X0, X1, (s + 1) / ns), zb = lerp(Z0, Z1, (s + 1) / ns);
