@@ -2,7 +2,7 @@
 // location name, messages, crosshair, sniper scope, chat and the settings menu.
 import { Settings, PRESETS, Quality, saveSettings } from '../core/settings';
 
-export interface Blip { x: number; z: number; color: string; label?: string; size?: number }
+export interface Blip { x: number; z: number; color: string; label?: string; size?: number; /** draw a filled area of this radius in metres instead of a dot */ ring?: number }
 
 export class Hud {
   el: HTMLElement; mini: HTMLCanvasElement; big: HTMLCanvasElement; mapImg: HTMLImageElement | null = null;
@@ -80,7 +80,8 @@ export class Hud {
     c.translate(S / 2, S / 2); c.rotate(-heading); const k = S / 2 / R; c.scale(k, k); c.translate(-px, -pz);
     if (this.mapImg) c.drawImage(this.mapImg, 0, 0, this.W, this.H);
     if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 9 / k; this.path(c, this.route); c.stroke(); c.strokeStyle = this.routeColor; c.lineWidth = 5.5 / k; this.path(c, this.route); c.stroke(); }
-    for (const b of blips) { c.fillStyle = b.color; c.beginPath(); c.arc(b.x, b.z, (b.size ?? 5) / k, 0, Math.PI * 2); c.fill(); }
+    for (const b of blips) if (b.ring) { c.globalAlpha = 0.28; c.fillStyle = b.color; c.beginPath(); c.arc(b.x, b.z, b.ring, 0, Math.PI * 2); c.fill(); c.globalAlpha = 0.8; c.strokeStyle = b.color; c.lineWidth = 2 / k; c.stroke(); c.globalAlpha = 1; }
+    for (const b of blips) if (!b.ring) { c.fillStyle = b.color; c.beginPath(); c.arc(b.x, b.z, (b.size ?? 5) / k, 0, Math.PI * 2); c.fill(); }
     if (this.waypoint) { c.fillStyle = '#c04bff'; c.strokeStyle = '#fff'; c.lineWidth = 2 / k; c.beginPath(); c.arc(this.waypoint.x, this.waypoint.z, 7 / k, 0, Math.PI * 2); c.fill(); c.stroke(); }
     c.restore();
     // a waypoint off the edge of the minimap: an arrow on the rim pointing at it
@@ -180,7 +181,9 @@ export class Hud {
     }
     if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 8; this.path(c, this.route, X, Y); c.stroke(); c.strokeStyle = this.routeColor; c.lineWidth = 4.5; this.path(c, this.route, X, Y); c.stroke(); }
     if (this.waypoint) { const x = X(this.waypoint.x), y = Y(this.waypoint.z); c.fillStyle = '#c04bff'; c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x - 9, y - 16); c.arc(x, y - 18, 9, Math.PI * 0.8, Math.PI * 0.2); c.closePath(); c.fill(); c.stroke(); }
+    for (const b of blips) if (b.ring) { const x = X(b.x), y = Y(b.z), r = Math.abs(X(b.x + b.ring) - x); c.globalAlpha = 0.26; c.fillStyle = b.color; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); c.globalAlpha = 0.85; c.strokeStyle = b.color; c.lineWidth = 2; c.stroke(); c.globalAlpha = 1; }
     for (const b of blips) {
+      if (b.ring) continue;
       const x = X(b.x), y = Y(b.z); c.fillStyle = b.color; c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, (b.size ?? 5) + 1, 0, Math.PI * 2); c.fill(); c.stroke();
       if (b.label && M.s > 0.25) { c.font = '600 13px system-ui'; c.textAlign = 'left'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.8)'; c.fillStyle = '#fff'; c.strokeText(b.label, x + 10, y); c.fillText(b.label, x + 10, y); }
     }

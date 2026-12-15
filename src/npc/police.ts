@@ -33,6 +33,8 @@ export class Police {
   heat = 0; level = 0; seen = false;
   lastSeen = new THREE.Vector3(); private unseenT = 0; private losT = 0; private spawnT = 0; private dispatchT = 0;
   private reports: { t: number; crime: Crime }[] = []; private bustT = 0; private ramT = 0;
+  /** the car the police last saw you in, and the centre of the area they search once they lose sight of you */
+  private knownCar: string | null = null; private zone = new THREE.Vector3(); private zoneSet = false; private lookT = 0; private hinted = false;
   constructor(private H: PoliceHost) {}
 
   /** a crime at `at`: police nearby see it at once, otherwise a passer-by calls it in */
@@ -50,8 +52,19 @@ export class Police {
     if (this.level > was) { this.dispatchT = 0; if (was === 0) this.H.peds.panic(this.H.player().pos, 30); }
     const P = this.H.player(); this.lastSeen.copy(P.car ? P.car.pos() : P.pos); this.unseenT = -14; // time for the first cruisers to arrive
   }
+  private searchR() { return 70 + this.level * 30; }
+  /** the area the police are combing while they cannot see you (for the map), or null */
+  search() { return this.level > 0 && !this.seen && this.zoneSet ? { x: this.zone.x, z: this.zone.z, r: this.searchR() } : null; }
+  /** you got into a car: if the police never saw you in it, they are looking for the wrong one */
+  switched(id: string) { if (this.level > 0 && !this.seen && this.knownCar && id !== this.knownCar) this.newLook('Police are still looking for your old car.'); }
+  /** new clothes while out of sight: harder to pick out of a crowd */
+  dressed() { if (this.level > 0 && !this.seen) this.newLook('New clothes. The police description no longer fits you.'); }
+  private newLook(msg: string) {
+    if (this.lookT > 0) return; this.lookT = 25;
+    this.unseenT = Math.max(this.unseenT, 0) + (10 + this.level * 4) * 0.5; this.H.toast(msg, 'good');
+  }
   clear() {
-    this.heat = 0; this.level = 0; this.reports.length = 0; this.bustT = 0; this.unseenT = 0;
+    this.heat = 0; this.level = 0; this.reports.length = 0; this.bustT = 0; this.unseenT = 0; this.zoneSet = false; this.knownCar = null; this.hinted = false;
     this.H.traffic.endChase(); this.H.peds.standDown(); this.H.stars(0, false);
   }
 
@@ -83,10 +96,14 @@ export class Police {
     // line of sight a few times a second
     this.losT -= dt;
     if (this.losT <= 0) { this.losT = 0.3; this.seen = this.copSees(me, 90); }
-    if (this.seen) { this.lastSeen.copy(me); this.unseenT = 0; }
-    else { // hiding: the clock runs slower while officers are searching close by
+    this.lookT -= dt;
+    if (this.seen) { this.lastSeen.copy(me); this.unseenT = Math.min(this.unseenT, 0); this.zoneSet = false; this.knownCar = P.car ? P.car.id : null; }
+    else { // hiding: the clock runs slower while officers are searching close by, faster once you are out of the search area
+      if (!this.zoneSet) { const r = this.searchR() * 0.45, a = Math.random() * Math.PI * 2; this.zone.set(this.lastSeen.x + Math.cos(a) * r, 0, this.lastSeen.z + Math.sin(a) * r); this.zoneSet = true; }
+      if (!this.hinted && this.unseenT > 1) { this.hinted = true; this.H.toast('Out of sight. Get out of the blue search area, switch cars or change clothes to lose them.', 'radio'); }
       let near = false; for (const c of this.H.peds.cops()) if (c.pos.distanceTo(me) < 50) { near = true; break; }
-      this.unseenT += near ? dt * 0.4 : dt;
+      const out = Math.hypot(me.x - this.zone.x, me.z - this.zone.z) > this.searchR();
+      this.unseenT += (near ? 0.4 : 1) * (out ? 2.2 : 1) * dt;
     }
     const give = 10 + this.level * 4;
     if (this.unseenT > give) { this.clear(); this.H.toast('You lost the police.', 'good'); return; }

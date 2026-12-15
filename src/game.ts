@@ -316,8 +316,11 @@ export class Game {
       pay: (n) => this.earn('stunt', n), toast: (t, k) => this.hud.toast(t, k), big: (t, k) => this.hud.banner(t, k),
     });
     this.cred = new Cred(this.hud, (amt, n) => { this.earn('stunt', amt); this.hud.toast(`Combo x${n}: +$${amt}`, 'good'); });
+    let lookKey = '';
     this.store.on((p) => {
-      this.player.avatar.dress(lookFromEquip(p.equip));
+      const look = lookFromEquip(p.equip); const lk = JSON.stringify(look);
+      if (lookKey && lk !== lookKey) this.police?.dressed(); lookKey = lk;
+      this.player.avatar.dress(look);
       if (!this.store.weapons().includes(this.weapon)) this.selectWeapon('fists');
     });
     this.selectWeapon(this.store.weapons().includes('pistol') ? 'pistol' : 'fists');
@@ -696,6 +699,7 @@ export class Game {
     { const j = this.jobs.blip(); if (j) blips.push({ x: j.x, z: j.z, color: '#ffc83a', label: this.jobs.stage === 'ride' ? `Drop-off (${Math.ceil(this.jobs.left)} s)` : 'Fare', size: 7 }); }
     if (this.trolleys) for (const t of this.trolleys.blips()) blips.push({ x: t.x, z: t.z, color: '#00a651', size: 5 });
     for (const a of this.robbery.blips().atms) blips.push({ x: a.x, z: a.z, color: '#3fe07a', size: 3 });
+    { const z = this.police.search(); if (z) blips.unshift({ x: z.x, z: z.z, color: '#4f8dff', ring: z.r }); }
     if (this.police.level > 0) { const c = Math.floor(this.time * 4) % 2 ? '#ff3b3b' : '#3b7bff'; for (const d of this.traffic.cops()) blips.push({ x: d.v.pos().x, z: d.v.pos().z, color: c, size: 5 }); for (const o of this.peds.cops()) blips.push({ x: o.pos.x, z: o.pos.z, color: c, size: 3 }); }
     for (const r of this.remotes.values()) blips.push({ x: r.avatar.root.position.x, z: r.avatar.root.position.z, color: '#ff5a5a', label: r.name, size: 5 });
     for (const id of p.owned) { const sh = ITEM[id]?.data?.safehouse as string | undefined; if (sh && SAFEHOUSES[sh]) blips.push({ x: SAFEHOUSES[sh].x, z: SAFEHOUSES[sh].z, color: '#c58cff', label: SAFEHOUSES[sh].label, size: 6 }); }
@@ -987,6 +991,7 @@ export class Game {
     this.audio.crash(4);
   }
   private enterCar(v: Vehicle) {
+    this.police?.switched(v.id);
     const P = this.player; this.car = v; P.inVehicle = true; P.setCollide(false);
     const mods = this.store.carMods(); v.mods = { ...v.mods, engine: mods.engine, turbo: mods.turbo, brakes: mods.brakes, nitro: mods.nitro, armor: mods.armor };
     const s = v.M.seat; P.avatar.root.position.set(s.x, s.y - 0.55 - 0.2, s.z); P.avatar.root.rotation.set(0, Math.PI / 2, 0); (v.bike ? v.bike.root : v.chassis).add(P.avatar.root);
