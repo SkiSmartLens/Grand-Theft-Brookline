@@ -212,3 +212,20 @@ export class Vehicle {
 }
 
 export function typeIndex(id: string) { const i = CAR_TYPES.findIndex((t) => t.id === id); return i < 0 ? 0 : i; }
+
+/** a parked, physics-free copy of a vehicle's model (for shop pictures) */
+export function vehicleVisual(id: string, color?: string): THREE.Group {
+  const t = typeIndex(id), T = CAR_TYPES[t]; const g = new THREE.Group(); const col = color || T.cols[0];
+  if (T.shape === 'tank') { g.add(buildTank(tankPaint()).root); return g; }
+  const glb = glbCar(T.id);
+  if (glb) {
+    const paint = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.3, metalness: 0.55, clearcoat: 0.9, clearcoatRoughness: 0.05 });
+    const car = glb.template.clone(true); car.traverse((o: any) => { if (o.isMesh && /^Paint 1/.test((o.material as THREE.Material).name)) o.material = paint; }); g.add(car); return g;
+  }
+  const M = modelFor(t); const pm = paintMaterial(M.seams, M.belt, M.hl); pm.color.set(col);
+  const pg = M.paint.clone(); const pc = pg.attributes.color as THREE.BufferAttribute; for (let i = 0; i < pc.count; i++) pc.setXYZ(i, 1, 1, 1);
+  for (const [geo, mat] of [[pg, pm], [M.glass, glassMat], [M.trim, trimMat], [M.interior, interiorMat], [M.head, headMat], [M.tail, tailMat]] as [THREE.BufferGeometry, THREE.Material][]) g.add(new THREE.Mesh(geo, mat));
+  const wg = wheel(M.wr, false);
+  for (const [cx, cz] of [[M.wf, M.wz], [M.wf, -M.wz], [M.wb, M.wz], [M.wb, -M.wz]]) { const w = new THREE.Mesh(wg, wheelMat); w.position.set(cx, M.wr, cz); if (cz < 0) w.scale.z = -1; g.add(w); }
+  return g;
+}

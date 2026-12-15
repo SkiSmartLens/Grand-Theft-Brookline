@@ -23,7 +23,8 @@ export class Shop {
     addEventListener('keydown', (e) => { if (!this.open) return; if (e.code === 'Escape') { this.toggle(false); e.preventDefault(); } if (e.code.startsWith('Digit')) { const i = +e.code.slice(5) - 1; const c = CATEGORIES[i]; if (c) { this.cat = c.id; this.sel = null; this.render(); } } });
   }
   toggle(v = !this.open) { this.open = v; this.el.classList.toggle('hidden', !v); if (v) { document.exitPointerLock?.(); this.render(); } else this.pv.stop(); }
-  private pic(it: Item) { const w = it.data?.weapon as string | undefined; return w ? this.pv.still(w) : null; }
+  private pid(it: Item) { const w = it.data?.weapon as string | undefined; if (w) return w; const m = it.data?.model as string | undefined; return it.cat === 'vehicles' && m ? 'car:' + m : undefined; }
+  private pic(it: Item) { const id = this.pid(it); return id ? this.pv.still(id) : null; }
 
   private status(it: Item) {
     const p = this.store.profile; const lvl = levelForXp(p.xp);
@@ -65,7 +66,7 @@ export class Shop {
     else if (it.cat === 'weapons') btn = `<button class="use">Hold it</button>`;
     else if (slot) btn = `<button class="use">${eq ? 'Take off' : 'Equip'}</button>`;
     else btn = `<button disabled>Owned</button>`;
-    const wid = it.data?.weapon as string | undefined; const has3d = !!(wid && this.pic(it));
+    const wid = this.pid(it); const has3d = !!(wid && this.pic(it));
     det.innerHTML = `${has3d ? '<canvas class="sd-view" width="480" height="300"></canvas>' : `<div class="sd-ic">${ICON[it.cat]}</div>`}<h3>${it.name}</h3><p>${it.desc}</p>${stats}<div class="sd-act">${btn}</div>`;
     const cv = det.querySelector('.sd-view') as HTMLCanvasElement | null; if (cv && wid) this.pv.start(wid, cv); else this.pv.stop();
     det.querySelector('.buy')?.addEventListener('click', () => this.buy(it));

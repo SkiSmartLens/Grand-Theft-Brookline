@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { WEAPON_MODELS } from '../weapons/models';
+import { vehicleVisual } from '../vehicles/vehicle';
 
 export class WeaponPreview {
   private r: THREE.WebGLRenderer | null = null; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(22, 1.6, 0.01, 20);
@@ -21,7 +22,9 @@ export class WeaponPreview {
   }
   private model(id: string) {
     let m = this.models.get(id); if (m) return m;
-    const g = WEAPON_MODELS[id]?.(); if (!g) return null;
+    let g: THREE.Object3D | null = WEAPON_MODELS[id]?.() ?? null;
+    if (!g && id.startsWith('car:')) { const v = vehicleVisual(id.slice(4)); v.rotation.y = -Math.PI / 2; g = new THREE.Group(); g.add(v); } // vehicles face +x; turn them side-on like the weapons
+    if (!g) return null;
     const box = new THREE.Box3().setFromObject(g); const c = box.getCenter(new THREE.Vector3());
     const pivot = new THREE.Group(); g.position.sub(c); pivot.add(g); pivot.userData.size = box.getSize(new THREE.Vector3()); m = pivot; this.models.set(id, m); return m;
   }
@@ -31,7 +34,7 @@ export class WeaponPreview {
     this.scene.add(m); m.rotation.set(0, turn, 0);
     const s = m.userData.size as THREE.Vector3; const span = Math.max(s.z * 1.08, s.y * 1.8 * this.cam.aspect);
     const d = span / 2 / Math.tan(THREE.MathUtils.degToRad(this.cam.fov / 2)) / this.cam.aspect * 1.05;
-    this.cam.position.set(-d * 0.96, d * 0.2, d * 0.12); this.cam.lookAt(0, 0, 0); this.cam.updateProjectionMatrix();
+    this.cam.near = d * 0.02; this.cam.far = d * 3; this.cam.position.set(-d * 0.96, d * 0.2, d * 0.12); this.cam.lookAt(0, 0, 0); this.cam.updateProjectionMatrix();
     r.render(this.scene, this.cam); this.scene.remove(m); return r.domElement;
   }
   /** a still picture of the weapon (data URL), or null when it has no model */
