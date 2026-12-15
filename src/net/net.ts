@@ -63,6 +63,8 @@ export class Net {
   private vehicles = new Map<string, NetVehicle>();
   private pending = new Map<string, StatePacket>();
   private roster = new Set<string>([playerId]);
+  /** players we hear moving but presence hasn't listed (yet): id -> last packet time. Presence can lag or fail; movement is proof enough */
+  private heard = new Map<string, number>();
   private sequences = new Map<string, number>();
   private seq = 0;
   private tickN = 0;
@@ -103,7 +105,7 @@ export class Net {
     this.room = destination.code;
     this.isPrivate = destination.priv;
     this.players.clear(); this.vehicles.clear(); this.pending.clear(); this.sequences.clear(); this.snaps = [];
-    this.roster = new Set([this.you]);
+    this.roster = new Set([this.you]); this.heard.clear();
     this.lastWire = ''; this.lastSentAt = 0; this.sendT = 1;
     this.dropChannel();
     this.onStatus?.(destination.priv ? `Joining room ${destination.code}…` : 'Joining the public city…');
@@ -147,7 +149,7 @@ export class Net {
       .on('broadcast', { event: 'chat' }, ({ payload }) => {
         if (!payload || typeof payload !== 'object') return;
         const p = payload as { from?: string; name?: string; text?: string };
-        if (!p.from || !this.roster.has(p.from)) return;
+        if (!p.from || !this.known(p.from)) return;
         const text = cleanChatText(p.text);
         if (text) this.onMsg?.({ t: 'chat', from: cleanPlayerName(p.name), text });
       })
@@ -155,21 +157,21 @@ export class Net {
       .on('broadcast', { event: 'boom' }, ({ payload }) => {
         if (!payload || typeof payload !== 'object') return;
         const p = payload as Extract<S2C, { t: 'boom' }>;
-        if (p.by === this.you || !this.roster.has(p.by) || !finiteVec(p.at, 3)) return;
+        if (p.by === this.you || !this.known(p.by) || !finiteVec(p.at, 3)) return;
         this.onMsg?.({ t: 'boom', by: p.by, at: p.at as [number, number, number], w: String(p.w ?? '').slice(0, 12) });
       })
       .on('broadcast', { event: 'demolish' }, ({ payload }) => {
         if (!payload || typeof payload !== 'object') return;
         const p = payload as Extract<S2C, { t: 'demolish' }>;
-        if (!this.roster.has(p.by) || !Array.isArray(p.ids)) return;
+        if (!this.known(p.by) || !Array.isArray(p.ids)) return;
         const ids = p.ids.filter((id) => typeof id === 'string' && /^\d+_\d+:\d+$/.test(id)).slice(0, 500);
         if (ids.length) this.onMsg?.({ t: 'demolish', by: p.by, ids, d: finiteVec(p.d, 3) ? p.d as [number, number, number] : undefined });
       })
       .on('broadcast', { event: 'died' }, ({ payload }) => {
         if (!payload || typeof payload !== 'object') return;
         const p = payload as Extract<S2C, { t: 'died' }>;
-        if (p.by && !this.roster.has(p.by)) return;
-        if (typeof p.who === 'string' && this.roster.has(p.who)) this.onMsg?.({ t: 'died', who: p.who, by: p.by, w: p.w });
+        if (p.by && !this.known(p.by)) return;
+        if (typeof p.who === 'string' && this.known(p.who)) this.onMsg?.({ t: 'died', who: p.who, by: p.by, w: p.w });
       })
       .on('presence', { event: 'sync' }, () => this.syncRoster())
       .subscribe(async (status, err) => {
@@ -244,6 +246,25 @@ export class Net {
     void this.channel.track({ name: this.name, look: this.look });
   }
 
+  private known(id: string) { return this.roster.has(id) || this.heard.has(id); }
+  private count() { let n = this.roster.size; for (const id of this.heard.keys()) if (!this.roster.has(id)) n++; return n; }
+  /** forget players heard only through movement once they go quiet */
+  private pruneHeard() {
+    const now = performance.now(); let gone = false;
+    for (const [id, t] of this.heard) {
+      if (this.roster.has(id)) { this.heard.delete(id); continue; }
+      if (now - t < 6000) continue;
+      this.heard.delete(id); gone = true;
+      this.players.delete(id); this.sequences.delete(id);
+      for (const [key, vehicle] of this.vehicles) if (vehicle.owner === id) this.vehicles.delete(key);
+    }
+    if (gone) { this.pushSnap(); this.status(); }
+  }
+  private status() {
+    if (!this.online) return;
+    const count = this.count();
+    this.onStatus?.(`Online · ${this.isPrivate ? 'Room ' + this.room : 'Public city'} · ${count}/${MAX_ROOM_PLAYERS} player${count === 1 ? '' : 's'}`);
+  }
   private syncRoster() {
     const channel = this.channel;
     if (!channel) return;
@@ -266,8 +287,7 @@ export class Net {
       for (const [key, vehicle] of this.vehicles) if (vehicle.owner === id) this.vehicles.delete(key);
     }
     this.pushSnap();
-    const count = next.size;
-    if (this.online) this.onStatus?.(`Online · ${this.isPrivate ? 'Room ' + this.room : 'Public city'} · ${count}/${MAX_ROOM_PLAYERS} player${count === 1 ? '' : 's'}`);
+    this.status();
   }
 
   private broadcast(event: string, payload: Record<string, unknown>) {
@@ -306,7 +326,7 @@ export class Net {
     if (!payload || typeof payload !== 'object') return;
     const p = payload as Extract<C2S, { t: 'shot' }> & { by?: string };
     const by = String(p.by ?? '');
-    if (!by || by === this.you || !this.roster.has(by) || !finiteVec(p.o, 3) || !finiteVec(p.d, 3)) return;
+    if (!by || by === this.you || !this.known(by) || !finiteVec(p.o, 3) || !finiteVec(p.d, 3)) return;
     const def = WEAPONS[p.w];
     if (!def) return;
     const shot: S2C = { t: 'shot', by, w: p.w, o: p.o, d: p.d };
@@ -334,7 +354,7 @@ export class Net {
     const p = packet.player;
     if (!p || !finiteVec(p.p, 3) || !Number.isFinite(p.r) || (p.v !== undefined && !finiteVec(p.v, 3))) return;
     if (packet.vehicle && (!finiteVec(packet.vehicle.p, 3) || !finiteVec(packet.vehicle.q, 4))) return;
-    if (!this.roster.has(packet.from)) { this.pending.set(packet.from, packet); return; }
+    if (!this.roster.has(packet.from)) { const fresh = !this.heard.has(packet.from); this.heard.set(packet.from, performance.now()); if (fresh) this.status(); }
     this.applyState(packet);
   }
 
@@ -377,7 +397,8 @@ export class Net {
     if (!this.online || document.hidden) return;
     this.syncPresence();
     this.sendT += dt;
-    const interval = netTickSeconds(this.roster.size);
+    this.pruneHeard();
+    const interval = netTickSeconds(this.count());
     if (this.sendT < interval) return;
     this.sendT = 0;
 
