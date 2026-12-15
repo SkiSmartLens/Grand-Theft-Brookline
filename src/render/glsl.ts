@@ -85,6 +85,17 @@ if(st<8.5&&wall){
   if(y<.45&&st!=4.){base=mix(base,vec3(.46,.45,.43),.75);pRough=.95;}
   base*=.72+.28*smoothstep(0.,1.6,y);
   if(y<.35)base=mix(base,vec3(.86,.88,.92),uSnow*.8);
+}else if(st>8.5&&st<9.5&&vWN.y>.5){
+  // flat roofs: membrane strips with seams, gravel, tar repairs, water stains, a tone per building
+  vec2 q=vWP.xz;float aa=1.-smoothstep(.02,.09,length(fwidth(q)));float k2=fract(seed*31.7);
+  vec2 d=k2<.5?q:q.yx;float sw=1.05+fract(seed*7.3)*.5;float sf=fract(d.x/sw+seed*5.);float seam=(1.-smoothstep(0.,max(.018,fwidth(d.x/sw)*1.5),min(sf,1.-sf)))*aa;
+  vec3 tone=k2<.34?vec3(.36,.37,.39):k2<.67?vec3(.22,.22,.23):vec3(.33,.3,.26);base=mix(base,tone,.85);
+  base*=.72+.45*fbm(q*.35+seed*9.);float gr=vnoise(q*22.);base*=1.+(gr-.5)*.4*aa;
+  base*=1.-.3*seam;float st2=smoothstep(.58,.82,fbm(q*.12+seed*17.));base=mix(base,base*.62,st2*.7);
+  vec2 cell=floor(q/vec2(5.,3.5)+seed*13.);float rp=h21(cell);if(rp>.86){vec2 fc=fract(q/vec2(5.,3.5)+seed*13.);if(fc.x>.15&&fc.x<.8&&fc.y>.2&&fc.y<.75){base*=.66;pRough=.7;}}
+  float dr=length(fract(q/9.+seed*3.)-.5)*9.;if(dr<.18){base*=.35;}else if(dr<.5)base*=.85+.15*dr/.5;
+  pRough=max(pRough,.86)-st2*.1;pH=(gr*.012*aa+seam*.006);
+  float sn=uSnow*(.85+.15*vnoise(q*.8));base=mix(base,vec3(.84,.87,.91)*(.94+.06*gr),sn);pRough=mix(pRough,.62,sn);
 }else if(st>8.5&&st<9.5){base*=.82+.18*fbm(vWP.xz*.7);base=mix(base,base*.75,smoothstep(.6,.9,vnoise(vWP.xz*.08)));pRough=.95;
   if(vWN.y>.5){float s=uSnow*(.88+.12*vnoise(vWP.xz*.9));base=mix(base,vec3(.84,.87,.91)*(.94+.06*vnoise(vWP.xz*6.)),s);pRough=mix(pRough,.62,s);pH=fbm(vWP.xz*1.3)*.05*s;}}
 else if(st>9.5&&st<10.5){vec2 t2=normalize(vec2(-vWN.z,vWN.x)+vec2(1e-4));float al=dot(vWP.xz,t2);float row=floor(vWP.y/.2);float ofs=mod(row,2.)*.17;
