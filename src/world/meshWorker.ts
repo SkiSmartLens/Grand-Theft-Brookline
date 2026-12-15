@@ -452,6 +452,27 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
     }
     const band = frontWalks(tris, kinds, foots);
     for (const q of band.tris) { tris.push(q); ys.push(LC_Y.lc_walk); kinds.push(LC_KIND.lc_walk); }
+    // where the raised sidewalks are, on a half-metre grid, so people standing on them are drawn on top
+    // of the kerb-height paving instead of sunk into it (the physics ground is the street level)
+    {
+      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; const W: number[][][] = [];
+      tris.forEach((t, n) => { if (kinds[n] !== LC_KIND.lc_walk) return; W.push(t); for (const q of t) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); z0 = Math.min(z0, q[1]); z1 = Math.max(z1, q[1]); } });
+      if (W.length) {
+        const RS = 0.5, w = Math.ceil((x1 - x0) / RS) + 1, h = Math.ceil((z1 - z0) / RS) + 1; const bits = new Uint8Array(Math.ceil((w * h) / 8));
+        for (const t of W) {
+          const [a, b, c] = t; const d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); if (Math.abs(d) < 1e-6) continue;
+          const i0 = Math.max(0, Math.floor((Math.min(a[0], b[0], c[0]) - x0) / RS)), i1 = Math.min(w - 1, Math.ceil((Math.max(a[0], b[0], c[0]) - x0) / RS));
+          const j0 = Math.max(0, Math.floor((Math.min(a[1], b[1], c[1]) - z0) / RS)), j1 = Math.min(h - 1, Math.ceil((Math.max(a[1], b[1], c[1]) - z0) / RS));
+          for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const x = x0 + (i + 0.5) * RS, z = z0 + (j + 0.5) * RS;
+            const u = ((b[0] - x) * (c[1] - z) - (b[1] - z) * (c[0] - x)) / d, v = ((c[0] - x) * (a[1] - z) - (c[1] - z) * (a[0] - x)) / d;
+            if (u < -0.02 || v < -0.02 || u + v > 1.02) continue;
+            const k = j * w + i; bits[k >> 3] |= 1 << (k & 7);
+          }
+        }
+        put('wOrg', new Float32Array([x0, z0, w, h])); out.wBits = bits; tr.push(bits.buffer);
+      }
+    }
     const P = new FB(200000), N = new FB(200000), K = new FB(70000);
     drape(tris, ys, kinds, P, N, K);
     // curbs: vertical strips between road and sidewalk, both faces

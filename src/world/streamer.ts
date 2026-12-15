@@ -375,6 +375,12 @@ export class Streamer {
   take(c: ParkedCar) { c.taken = true; if (c.collider) { this.physics.world.removeCollider(c.collider, false); c.collider = undefined; } this.dirty = true; }
 
   /** true once the tile under (x,z) has colliders */
+  /** how far the paving at (x, z) is raised above the street-level ground (0.16 on a sidewalk) */
+  walkLift(x: number, z: number) {
+    const d = this.tiles.get(KEY(Math.floor(x / 500), Math.floor(z / 500)))?.data; const o = d?.wOrg as Float32Array | undefined; if (!o) return 0;
+    const i = Math.floor((x - o[0]) / 0.5), j = Math.floor((z - o[1]) / 0.5); if (i < 0 || j < 0 || i >= o[2] || j >= o[3]) return 0;
+    const k = j * o[2] + i; return (d.wBits[k >> 3] >> (k & 7)) & 1 ? 0.16 : 0;
+  }
   groundReady(x: number, z: number) { const t = this.tiles.get(KEY(Math.floor(x / 500), Math.floor(z / 500))); return !!t && t.physics; }
   loadedCount() { let n = 0; for (const t of this.tiles.values()) if (t.state === 'ready') n++; return n; }
   pendingCount() { return this.queue.length + this.pending.size; }

@@ -160,7 +160,7 @@ export class Game {
     this.roads = new Roads(this.streamer.streets);
     this.peds = new Peds({
       phys: this.phys, scene: this.gfx.scene, roads: this.roads, camera: this.gfx.camera,
-      groundY: (x, z) => this.groundY(x, z), insideBuilding: (x, z) => this.insideBuilding(x, z),
+      groundY: (x, z) => this.standY(x, z), insideBuilding: (x, z) => this.insideBuilding(x, z),
       cars: () => this.vehicles.values(), playerCar: () => this.car,
       onDrop: (x, y, z, amount) => this.makePickup(x, y + 0.45, z, amount),
       onCloseCall: () => this.cred.add('CLOSE CALL', undefined, 10 * (this.cred.combo + 1)),
@@ -347,6 +347,8 @@ export class Game {
     for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) for (const p of this.streetGrid.get(Math.floor(x / 100) + i + ',' + (Math.floor(z / 100) + j)) ?? []) { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < bd) { bd = d; best = p; } }
     return best;
   }
+  /** where a person's feet are drawn: on top of the raised sidewalk paving where there is one */
+  standY(x: number, z: number) { const y = this.groundY(x, z); return y + (Math.abs(y - this.streamer.terrain.height(x, z)) < 0.12 ? this.streamer.walkLift(x, z) : 0); }
   groundY(x: number, z: number) {
     const h = this.streamer.terrain.height(x, z);
     const r = this.phys.ray({ x, y: h + 2.5, z }, { x: 0, y: -1, z: 0 }, 6, groups(G.WORLD, G.WORLD | G.PROP));
@@ -492,7 +494,10 @@ export class Game {
     // ---- render positions
     for (const v of this.vehicles.values()) v.render(alpha, this.gfx.nightness, dt, this.time);
     if (this.ride) this.rideTick(dt);
-    else if (!this.car) P.render(alpha, dt, this.aiming, -this.cam.pitch);
+    else if (!this.car) {
+      const f = P.feet(); const g = this.streamer.terrain.height(f.x, f.z); const want = P.grounded && Math.abs(f.y - g) < 0.12 ? this.streamer.walkLift(f.x, f.z) : 0;
+      P.lift += (want - P.lift) * Math.min(1, dt * 14); P.render(alpha, dt, this.aiming, -this.cam.pitch);
+    }
     else P.avatar.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, seated: true });
     this.syncRemotes(dt);
 
