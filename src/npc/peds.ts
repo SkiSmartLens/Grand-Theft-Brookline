@@ -67,9 +67,19 @@ export interface Ped {
   bubble: THREE.Sprite | null; bubbleT: number; blood: THREE.Mesh | null;
   /** held up at gunpoint: how long they have been aimed at, when the gun last pointed at them, whether they already handed over the wallet */
   aimT: number; heldT: number; robbed: boolean;
+  /** what they are doing on the pavement: 0 nothing, 1 on a phone call, 2 texting, 3 chatting with `mate` */
+  act: number; actT: number; mate: Ped | null; actJ: { o: THREE.Object3D; clean: THREE.Quaternion }[] | null; actOn: boolean; phone: THREE.Mesh | null;
 }
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _s = new THREE.Vector3(), _r = new THREE.Vector3();
+const _aq = new THREE.Quaternion(), _ae = new THREE.Euler();
+const PHONE_GEO = new THREE.BoxGeometry(0.075, 0.15, 0.012);
+const PHONE_MAT = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.25, metalness: 0.4, emissive: 0x24384a, emissiveIntensity: 0.35 });
+/** arm and head poses for what people do on the pavement (euler offsets on top of the walk animation) */
+export const ACT_POSE = {
+  call: { armR: [-0.4, 0, -0.6], foreR: [-2.7, 0, 0], head: [0, 0, -0.12], phone: [0.02, -0.08, 0.05, 0.4, 0, 0] },
+  text: { armR: [-0.1, 0, 0], foreR: [-1.8, 0, 0.8], armL: [-0.1, -0.3, 0.15], foreL: [-1.8, 0, 0], head: [0.5, 0, 0], neck: [0.2, 0, 0], phone: [0, -0.06, 0.03, -0.4, 1.57, 0] },
+};
 const PED_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
 const BLOOD_MAT = new THREE.MeshBasicMaterial({ color: 0x4a0606, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
 const BLOOD_GEO = new THREE.CircleGeometry(0.7, 18).rotateX(-Math.PI / 2);
@@ -118,6 +128,8 @@ function bake(look: any, hair: number, scale: number): Variant {
 }
 
 export class Peds {
+  /** the activity poses, open for tuning */
+  readonly pose = ACT_POSE;
   list: Ped[] = []; private byCollider = new Map<number, Ped>();
   private variants: Variant[] = [];
   max = 36; time = 0; private spawnT = 0;
@@ -177,12 +189,13 @@ export class Peds {
     const col = this.H.phys.world.createCollider(RAPIER.ColliderDesc.capsule(0.55, 0.3).setTranslation(x, y + 0.9, z).setCollisionGroups(groups(G.PED, G.WORLD)));
     const p: Ped = { root, av, sk, col, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(), yaw: 0, spd: R(1.15, 1.6), walk: 0, edge, u, dir, side, off,
       state: 'walk', t: 0, hp: 60, seed: Math.random(), fleeT: 0, dive: new THREE.Vector3(), shoutCD: 0, checkT: Math.random() * 0.4, gy: y, gyT: 0,
-      rag: null, fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null, cop: false, fireT: R(0.8, 1.6), aim: 0, losT: 0, los: false, aimT: 0, heldT: 0, robbed: false, gang: 0 };
+      rag: null, fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null, cop: false, fireT: R(0.8, 1.6), aim: 0, losT: 0, los: false, aimT: 0, heldT: 0, robbed: false, gang: 0, act: Math.random() < 0.12 ? 1 : 0, actT: R(8, 30), mate: null, actJ: null, actOn: false, phone: null };
     this.at(edge, u, dir, off * side, _v); p.yaw = this.at(edge, Math.min(this.edges[edge].len, u + 1), dir, off * side, _w); p.yaw = Math.atan2(_w.x - _v.x, _w.z - _v.z) || p.yaw;
     this.byCollider.set(col.handle, p); this.list.push(p); return p;
   }
 
   private remove(p: Ped) {
+    if (p.mate) { p.mate.mate = null; p.mate = null; }
     this.H.scene.remove(p.root); this.byCollider.delete(p.col.handle); this.H.phys.world.removeCollider(p.col, false);
     if (p.blood) this.H.scene.remove(p.blood); if (p.bubble) p.bubble.material.dispose();
     p.sk.skeleton.dispose(); this.list.splice(this.list.indexOf(p), 1);
@@ -416,7 +429,14 @@ export class Peds {
       } else {
         // walk the pavement, looking a couple of metres ahead
         const e = this.edges[p.edge];
-        if (p.stopT > 0) { p.stopT -= dt; }
+        if (p.stopT > 0) {
+          p.stopT -= dt;
+          if (p.mate) { // face the person they are talking to
+            const m = p.mate; if (m.state !== 'walk' || m.mate !== p || p.pos.distanceTo(m.pos) > 3) { p.mate = null; if (p.act === 3) p.act = 0; p.stopT = Math.min(p.stopT, 0.4); }
+            else p.yaw += angDiff(Math.atan2(m.pos.x - p.pos.x, m.pos.z - p.pos.z), p.yaw) * Math.min(1, dt * 4);
+          }
+          if (p.stopT <= 0) { if (p.act === 3) { p.act = 0; p.mate = null; } if (p.act === 2) p.act = 0; }
+        }
         else {
           p.u += p.dir * p.spd * dt;
           if (p.u > e.len || p.u < 0) this.nextEdge(p);
@@ -429,7 +449,17 @@ export class Peds {
           if (off > 8) this.rejoin(p); // pushed far off the pavement: pick it up again from where they stand
           else { const k = Math.min(dt * 0.8, (dt * 0.6) / Math.max(off, 1e-3)); p.pos.x += (_v.x - p.pos.x) * k; p.pos.z += (_v.z - p.pos.z) * k; }
           speed = p.spd;
-          if (Math.random() < dt * 0.02) p.stopT = R(1.5, 5); // stop to look at a shop window now and then
+          if (Math.random() < dt * 0.02) { // stop now and then: look at a shop window, check the phone or chat with someone passing
+            p.stopT = R(1.5, 5); const r = Math.random();
+            if (r < 0.35) { p.act = 2; p.stopT = R(4, 9); }
+            else if (r < 0.75) {
+              let best: Ped | null = null, bd = 4;
+              for (const o of this.list) { if (o === p || o.state !== 'walk' || o.mate || o.cop || o.gang) continue; const d = o.pos.distanceTo(p.pos); if (d < bd) { bd = d; best = o; } }
+              if (best) { const T = R(6, 14); p.mate = best; best.mate = p; p.act = best.act = 3; p.stopT = best.stopT = T; p.actT = best.actT = 0; }
+            }
+          }
+          // phone calls come and go while walking
+          p.actT -= dt; if (p.actT <= 0 && p.act <= 1) { p.act = p.act === 1 ? 0 : (Math.random() < 0.3 ? 1 : 0); p.actT = p.act ? R(10, 25) : R(15, 40); }
         }
       }
       // feet on the ground
@@ -442,10 +472,39 @@ export class Peds {
       p.t += dt;
       if (!far || (this.time * 10 + p.seed * 10) % 3 < 1) {
         _f.set(Math.sin(p.yaw) * p.walk, 0, Math.cos(p.yaw) * p.walk);
+        if (p.actOn) { for (const j of p.actJ!) j.o.quaternion.copy(j.clean); p.actOn = false; }
         p.av.animate(far ? dt * 3 : dt, p.walk, { grounded: true, aiming: p.state === 'cop' && p.aim > 0, pitch: p.state === 'cop' ? p.aim : 0, vel: _f, vy: 0, crouch: p.state === 'dive', hands: p.state === 'hands' });
+        if (!far) this.actPose(p);
       }
       p.sk.castShadow = !far;
+      if (p.phone) p.phone.visible = !far && p.state === 'walk' && (p.act === 1 || p.act === 2);
+      if (p.state !== 'walk' && p.act) { p.act = 0; if (p.mate) { p.mate.mate = null; p.mate = null; } }
     }
+  }
+
+  /** layer what they are doing (a phone call, texting, chatting) over the walk; undone before the next animate */
+  private actPose(p: Ped) {
+    if (p.state !== 'walk' || !p.act) return;
+    const A = p.av;
+    if (!p.actJ) p.actJ = [A.armR, A.foreR, A.armL, A.foreL, A.head, A.neck, A.torso].map((o) => ({ o, clean: new THREE.Quaternion() }));
+    for (const j of p.actJ) j.clean.copy(j.o.quaternion);
+    const turn = (o: THREE.Object3D, e: number[], k = 1) => o.quaternion.multiply(_aq.setFromEuler(_ae.set(e[0] * k, e[1] * k, e[2] * k)));
+    const t = p.t + p.seed * 10;
+    if (p.act === 1 || p.act === 2) {
+      const P = p.act === 1 ? ACT_POSE.call : ACT_POSE.text;
+      turn(A.armR, P.armR); turn(A.foreR, P.foreR); turn(A.head, P.head);
+      if (p.act === 2) { const T = ACT_POSE.text; turn(A.armL, T.armL); turn(A.foreL, T.foreL); turn(A.neck, T.neck); turn(A.foreR, [0.04 * Math.sin(t * 9), 0, 0]); }
+      else turn(A.head, [0.06 * Math.sin(t * 0.9), 0.12 * Math.sin(t * 0.5), 0]);
+      if (!p.phone) { p.phone = new THREE.Mesh(PHONE_GEO, PHONE_MAT); A.wristR.add(p.phone); }
+      const q = P.phone; p.phone.position.set(q[0], q[1], q[2]); p.phone.rotation.set(q[3], q[4], q[5]);
+    } else if (p.act === 3) { // talking: hands move with the words, a nod now and then
+      const talk = Math.sin(t * 0.7 + p.seed * 6) > -0.1; const g = talk ? 1 : 0.25;
+      turn(A.armR, [-0.25 * g + 0.15 * g * Math.sin(t * 2.3), 0.2, -0.12]); turn(A.foreR, [(-0.9 + 0.35 * Math.sin(t * 3.1)) * g, 0, 0]);
+      turn(A.armL, [-0.12 * g * (1 + Math.sin(t * 1.7)), -0.15, 0.1]); turn(A.foreL, [-0.5 * g * (1 + 0.5 * Math.sin(t * 2.6 + 1)), 0, 0]);
+      turn(A.head, [0.08 * Math.sin(t * (talk ? 4 : 1.6)), 0.1 * Math.sin(t * 0.6), 0.05 * Math.sin(t * 0.9)]);
+      turn(A.torso, [0, 0.06 * Math.sin(t * 0.8), 0]);
+    }
+    p.actOn = true;
   }
 
   /** an officer on foot: run at the target, stop at pistol range, aim and fire when there is a clear line */
