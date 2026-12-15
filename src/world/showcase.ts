@@ -95,7 +95,12 @@ export class Showcase {
       if (off === -3) return 'skip';
     }
     const gy = this.host.terrain.height(cx, cz);
-    if (p.k === 'theatre') { this.marquee(cx, cz, gy, fx, fz, name); this.placed.push({ x: cx, z: cz, tx, tz, w: 9 }); return 'ok'; }
+    if (p.k === 'theatre') {
+      this.marquee(cx, cz, gy, fx, fz, name); this.placed.push({ x: cx, z: cz, tx, tz, w: 9 });
+      // one door under the marquee into a screening room
+      if (!this.fronts.some((f) => f.kind === 'theatre')) this.fronts.push({ id: this.fronts.length + 1, name: 'Coolidge Corner Theatre', kind: 'theatre', x: cx + fx * 1.3, y: gy, z: cz + fz * 1.3, fx, fz, robbedAt: -1e9 });
+      return 'ok';
+    }
     const h = 0.72; const tex = signTexture(name, bg, fg, font, w / h);
     const mat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.25, roughness: 0.5, metalness: 0.1 });
     this.glow.push(mat);

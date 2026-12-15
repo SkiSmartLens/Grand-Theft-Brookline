@@ -18,6 +18,8 @@ export class Player {
   fit = Math.min(10, Number(localStorage.getItem('gtb_fit')) || 0);
   /** seconds left in the lifting pose at a gym, and how high the dumbbells are (0..1) */
   gym = 0; curl = 0; private bells: THREE.Object3D[] = [];
+  /** sitting in a cinema seat; walking off stands you up */
+  seat = false; private seatHid = false;
   /** standing still for a while: look around, check the time, roll the neck */
   private idleT = 0; private fidget = -1; private fidT = 0; private fidJ: { o: THREE.Object3D; clean: THREE.Quaternion }[] = []; private fidOn = false;
   /** seconds the parachute has been open (0: closed); chuteReady is set by the game when high enough to open it */
@@ -89,20 +91,22 @@ export class Player {
   /** pitch: where the player aims, positive up */
   render(alpha: number, dt: number, aiming: boolean, pitch: number) {
     this.pos.lerpVectors(this.prev, this.cur, alpha);
-    this.avatar.root.position.set(this.pos.x, this.pos.y - this.HH - this.R + this.lift, this.pos.z);
+    this.avatar.root.position.set(this.pos.x, this.pos.y - this.HH - this.R + this.lift - (this.seat ? 0.46 : 0), this.pos.z);
     this.avatar.root.rotation.y = this.yaw;
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (this.fidOn) { for (const j of this.fidJ) j.o.quaternion.copy(j.clean); this.fidOn = false; }
     this.avatar.animate(dt, sp, { grounded: this.grounded || this.airTime < 0.15, aiming, pitch, crouch: this.crouch, punch: this.punchT, vel: this.vel, vy: this.vel.y, hang: this.chute > 0 });
     const A = this.avatar; const bulk = 1 + 0.018 * this.fit; A.armL.scale.set(bulk, 1, bulk); A.armR.scale.set(bulk, 1, bulk);
-    if (sp > 0.6) this.gym = 0;
+    if (sp > 0.6) { this.gym = 0; this.seat = false; }
     this.idleFidget(dt, sp, aiming);
+    if (this.seat) this.sitPose();
+    else if (this.seatHid) { this.seatHid = false; if (A.weaponMesh) A.weaponMesh.visible = true; }
     if (this.gym > 0) this.liftPose(dt);
     else if (this.bells.length && this.bells[0].visible) { for (const b of this.bells) b.visible = false; if (A.weaponMesh) A.weaponMesh.visible = true; }
   }
   private idleFidget(dt: number, sp: number, aiming: boolean) {
     const A = this.avatar;
-    if (sp > 0.15 || aiming || !this.grounded || this.crouch || this.gym > 0 || this.punchT > 0 || this.inVehicle || this.dead) { this.idleT = 0; this.fidget = -1; return; }
+    if (sp > 0.15 || aiming || !this.grounded || this.crouch || this.gym > 0 || this.seat || this.punchT > 0 || this.inVehicle || this.dead) { this.idleT = 0; this.fidget = -1; return; }
     this.idleT += dt;
     if (this.fidget < 0) { if (this.idleT > 7) { this.fidget = Math.floor(Math.random() * 3); this.fidT = 0; } else return; }
     this.fidT += dt; const D = this.fidget === 1 ? 3.2 : 3.6, t = this.fidT;
@@ -120,6 +124,16 @@ export class Player {
       turn(A.armL, 0.12 * Math.sin(r * 0.5), 0, 0.06);
     }
     this.fidOn = true;
+  }
+  /** sitting: thighs level, shins down, hands resting on the knees */
+  private sitPose() {
+    const A = this.avatar;
+    A.legL.rotation.set(-1.5, 0, 0.07); A.legR.rotation.set(-1.5, 0, -0.07);
+    A.shinL.rotation.set(1.45, 0, 0); A.shinR.rotation.set(1.45, 0, 0);
+    A.armL.rotation.set(-0.45, 0, 0.12); A.armR.rotation.set(-0.45, 0, -0.12);
+    A.foreL.rotation.set(-0.75, 0, 0); A.foreR.rotation.set(-0.75, 0, 0);
+    A.torso.rotation.x = -0.06; A.hips.rotation.x = 0;
+    if (A.weaponMesh) A.weaponMesh.visible = false; this.seatHid = true;
   }
   /** dumbbell curls: arms down at the sides, forearms come up on each rep */
   private liftPose(dt: number) {

@@ -23,6 +23,12 @@ export interface RobberyHost {
   /** one dumbbell rep at the gym */
   lift(): { reps: number; set: number; fit: number; done: boolean };
   fitness(): number;
+  /** take money for something that isn't food; false if there isn't enough */
+  charge(cost: number): boolean;
+  /** sit the player down at p facing yaw, and whether they are still sitting */
+  sit(p: THREE.Vector3, yaw: number): void;
+  seated(): boolean;
+  heal(n: number): void;
 }
 
 interface Atm { front: StoreFront; mesh: THREE.Group; screen: THREE.MeshStandardMaterial; col: RAPIER.Collider; at: THREE.Vector3; hp: number; brokeAt: number }
@@ -31,7 +37,7 @@ const LOOT: Record<string, [number, number]> = { market: [350, 700], pharmacy: [
 // what each kind of shop sells over the counter, and how much health it gives back
 const MENU: Record<string, [string, number, number]> = {
   food: ['a meal', 12, 50], cafe: ['a coffee and a muffin', 7, 30], bar: ['a burger and a soda', 15, 50],
-  market: ['a sandwich and a drink', 9, 35], fitness: ['a protein shake', 6, 25], pharmacy: ['a first aid kit', 40, 100], shop: ['a snack', 3, 12],
+  market: ['a sandwich and a drink', 9, 35], theatre: ['popcorn and a soda', 8, 30], fitness: ['a protein shake', 6, 25], pharmacy: ['a first aid kit', 40, 100], shop: ['a snack', 3, 12],
 };
 const REFILL = 300; // seconds before a robbed register or broken ATM has cash again
 
@@ -79,11 +85,12 @@ export class Robbery {
 
   private enter(f: StoreFront) {
     const P = this.H.player(); this.outside = { p: P.pos.clone(), yaw: 0 };
-    const spot = this.rooms.enter(f); this.H.teleport(spot.p, spot.yaw); this.bagT = 0;
+    const spot = this.rooms.enter(f); this.H.teleport(spot.p, spot.yaw); this.bagT = 0; this.ticket = false;
     const open = (performance.now() / 1000) - f.robbedAt > REFILL;
+    if (f.kind === 'theatre') { this.H.toast('Coolidge Corner Theatre. Buy popcorn at the counter, take a seat for the film, or walk back to the door and press E to leave.'); return; }
     this.H.toast(open ? `${f.name}. Walk back to the door and press E to leave.` : `${f.name}. The register was emptied not long ago.`);
   }
-  private said = false; private gymHelp = '';
+  private said = false; private gymHelp = ''; private ticket = false;
   exit() {
     const f = this.rooms.active; const r = this.rooms.leave(); if (!r) return;
     this.H.teleport(r.p, r.yaw); this.H.help('');
@@ -96,8 +103,12 @@ export class Robbery {
     const to = clerk.clone().setY(clerk.y + 1.2).sub(P.pos); const d = to.length(); to.divideScalar(d || 1);
     const pointing = P.armed && P.aiming && d < 10 && to.dot(P.aimDir) > 0.93;
     this.rooms.update(dt, pointing || this.bagT > 0);
-    const open = now - f.robbedAt > REFILL;
-    if (pointing && open) {
+    const open = now - f.robbedAt > REFILL && f.kind !== 'theatre';
+    if (f.kind === 'theatre' && this.H.seated()) {
+      this.H.heal(dt * 4);
+      this.H.help('Watching the film. Your health comes back while you sit. Walk to stand up.');
+    }
+    else if (pointing && open) {
       if (!this.rooms.alarmed) { this.rooms.alarmed = true; this.H.toast(`Clerk: "Okay, okay! Don't shoot! Take it!"`, 'bad'); }
       this.rooms.progress = Math.min(1, this.rooms.progress + dt / 4);
       this.H.help(`Keep your gun on the clerk: emptying the register ${Math.round(this.rooms.progress * 100)}%`);
@@ -107,6 +118,13 @@ export class Robbery {
         this.H.toast(`You took $${amt} from the register. The clerk hit the silent alarm, so the police are on the way.`, 'good');
       }
     } else if (this.rooms.atDoor(P.pos)) this.H.help('E: leave');
+    else if (f.kind === 'theatre' && this.rooms.seatNear(P.pos) >= 0) {
+      this.H.help(this.ticket ? 'E: sit down and watch the film' : 'E: buy a ticket for $12 and sit down to watch the film');
+      if (this.H.pressed('KeyE')) {
+        if (!this.ticket && !this.H.charge(12)) this.H.toast('A ticket is $12.');
+        else { if (!this.ticket) this.H.toast('Ticket bought. Enjoy the film.', 'good'); this.ticket = true; const s = this.rooms.seatAt(this.rooms.seatNear(P.pos)); this.H.sit(s.p, s.yaw); }
+      }
+    }
     else if (f.kind === 'fitness' && !this.rooms.alarmed && this.rooms.chairNear(P.pos) >= 0) {
       if (this.H.pressed('KeyE')) {
         const r = this.H.lift();
@@ -129,7 +147,7 @@ export class Robbery {
       }
     }
     else if (this.rooms.progress > 0 && this.rooms.progress < 1 && open) this.H.help('Aim at the clerk again to finish the robbery');
-    else this.H.help(open ? 'Aim a gun at the clerk to rob the register' : '');
+    else this.H.help(open ? 'Aim a gun at the clerk to rob the register' : f.kind === 'theatre' ? 'Pick a seat to watch the film, or get popcorn at the counter' : '');
     this.bagT = Math.max(0, this.bagT - dt);
     if (this.rooms.atDoor(P.pos) && this.H.pressed('KeyE')) this.exit();
   }

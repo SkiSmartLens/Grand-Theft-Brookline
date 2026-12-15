@@ -12,7 +12,7 @@ export interface StoreFront { id: number; name: string; kind: string; x: number;
 
 const LIFT = 900; // how far above the street the room is built
 const W = 12, D = 10, H = 3.3;
-const WALL: Record<string, number> = { market: 0xe9e4d6, pharmacy: 0xf2f2f0, shop: 0xe8e1d4, food: 0x8a3b2a, cafe: 0xc9b28f, bar: 0x2f2320, salon: 0xe9dede, fitness: 0x2b2f36 };
+const WALL: Record<string, number> = { market: 0xe9e4d6, pharmacy: 0xf2f2f0, shop: 0xe8e1d4, food: 0x8a3b2a, cafe: 0xc9b28f, bar: 0x2f2320, salon: 0xe9dede, fitness: 0x2b2f36, theatre: 0x3a1418 };
 const _v = new THREE.Vector3();
 
 function tileTexture(a: string, b: string, n = 8) {
@@ -33,6 +33,10 @@ export class Interiors {
   private room = new THREE.Group(); private cols: RAPIER.Collider[] = []; private lights: THREE.PointLight[] = [];
   /** barber chairs in a salon, in the room's frame */
   chairs: THREE.Vector3[] = [];
+  /** cinema seats, in the room's frame */
+  seats: THREE.Vector3[] = [];
+  /** the film on the cinema screen */
+  private film: { c: HTMLCanvasElement; tex: THREE.CanvasTexture; t: number; next: number } | null = null;
   private clerkSpot = new THREE.Vector3(); private clerkYaw = 0; private hands = 0; private calm = 0;
   /** robbery in progress: 0..1 */
   progress = 0; alarmed = false; private said = false;
@@ -58,13 +62,17 @@ export class Interiors {
   leave() {
     const s = this.active; this.phys.remove(this.cols); this.group.visible = false;
     for (const o of [...this.room.children]) { this.room.remove(o); if ((o as any).isReflector) (o as any).dispose(); o.traverse((m) => { if ((m as THREE.Mesh).geometry) (m as THREE.Mesh).geometry.dispose(); }); }
-    this.lights.length = 0; this.chairs.length = 0; this.active = null;
+    this.lights.length = 0; this.chairs.length = 0; this.seats.length = 0; this.film?.tex.dispose(); this.film = null; this.active = null;
     return s ? { p: new THREE.Vector3(s.x + s.fx * 0.8, s.y + 0.1, s.z + s.fz * 0.8), yaw: Math.atan2(s.fx, s.fz) } : null;
   }
   /** close to the door inside the room */
   atDoor(p: THREE.Vector3) { const s = this.active; if (!s) return false; this.world(s, 0, 0, -0.6, _v); return Math.hypot(p.x - _v.x, p.z - _v.z) < 1.5 && Math.abs(p.y - _v.y) < 2.5; }
   /** the nearest barber chair within reach of p (world space), or -1 */
   chairNear(p: THREE.Vector3) { const s = this.active; if (!s) return -1; let best = -1, bd = 1.3; this.chairs.forEach((c, i) => { this.world(s, c.x + 0.7, 0, c.z, _v); const d = Math.hypot(p.x - _v.x, p.z - _v.z); if (d < bd && Math.abs(p.y - _v.y) < 2.5) { bd = d; best = i; } }); return best; }
+  /** the cinema seat whose row space p is standing in, or -1 */
+  seatNear(p: THREE.Vector3) { const s = this.active; if (!s) return -1; let best = -1, bd = 0.55; this.seats.forEach((c, i) => { this.world(s, c.x, 0, c.z - 0.3, _v); const d = Math.hypot(p.x - _v.x, p.z - _v.z); if (d < bd && Math.abs(p.y - _v.y) < 2.5) { bd = d; best = i; } }); return best; }
+  /** where to put someone sitting in seat i, facing the screen */
+  seatAt(i: number) { const s = this.active!; const c = this.seats[i]; return { p: this.world(s, c.x, 0.15, c.z - 0.12, new THREE.Vector3()), yaw: Math.atan2(-s.fx, -s.fz) }; }
   clerkPos() { const p = this.clerk.root.position; return this.active ? this.world(this.active, p.x, p.y, p.z, new THREE.Vector3()) : p.clone(); }
 
   private box(w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material | THREE.Material[], solid = true, cast = true) {
@@ -79,7 +87,7 @@ export class Interiors {
   private build(s: StoreFront) {
     const k = s.kind; const rnd = mulberry(s.id * 7919 + 17);
     const wall = M(WALL[k] ?? 0xe6e0d2, 0.9); const trim = M(0x2a2a2a, 0.6);
-    const floor = new THREE.MeshStandardMaterial({ map: tileTexture(k === 'fitness' ? '#26272a' : k === 'salon' ? '#ecebe8' : k === 'bar' ? '#3a2a20' : k === 'food' || k === 'cafe' ? '#7a5a3a' : '#d9d6cf', k === 'fitness' ? '#202124' : k === 'salon' ? '#161616' : k === 'bar' ? '#2c2018' : k === 'food' || k === 'cafe' ? '#6c4e32' : '#bcb8b0'), roughness: 0.35, metalness: 0.05 });
+    const floor = new THREE.MeshStandardMaterial({ map: k === 'theatre' ? tileTexture('#5a1a24', '#521720', 24) : tileTexture(k === 'fitness' ? '#26272a' : k === 'salon' ? '#ecebe8' : k === 'bar' ? '#3a2a20' : k === 'food' || k === 'cafe' ? '#7a5a3a' : '#d9d6cf', k === 'fitness' ? '#202124' : k === 'salon' ? '#161616' : k === 'bar' ? '#2c2018' : k === 'food' || k === 'cafe' ? '#6c4e32' : '#bcb8b0'), roughness: 0.35, metalness: 0.05 });
     floor.map!.repeat.set(W / 2, D / 2);
     // shell: floor, ceiling, walls (solid)
     this.box(W, 0.2, D, 0, -0.2, -D / 2, floor);
@@ -97,9 +105,10 @@ export class Interiors {
     // a mat inside the door
     this.box(1.8, 0.01, 1.2, 0, 0, -0.8, M(0x2a2622, 1), false, false);
     // ceiling light panels and lights
-    const panel = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: k === 'bar' ? 0xffc98a : 0xfff6e6, emissiveIntensity: k === 'bar' ? 1.2 : 2.2 });
+    const dim = k === 'theatre';
+    const panel = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: k === 'bar' || dim ? 0xffc98a : 0xfff6e6, emissiveIntensity: dim ? 0.35 : k === 'bar' ? 1.2 : 2.2 });
     for (const x of [-3.5, 0, 3.5]) for (const z of [-2.8, -6.8]) this.box(1.6, 0.05, 0.6, x, H - 0.05, z, panel, false, false);
-    for (const z of [-3, -7]) { const L = new THREE.PointLight(k === 'bar' ? 0xffb070 : 0xfff2dd, k === 'bar' ? 14 : 22, 14, 1.6); L.position.set(0, H - 0.4, z); this.room.add(L); this.lights.push(L); }
+    for (const z of [-3, -7]) { const L = new THREE.PointLight(k === 'bar' || dim ? 0xffb070 : 0xfff2dd, dim ? 5 : k === 'bar' ? 14 : 22, 14, 1.6); L.position.set(0, H - 0.4, z); this.room.add(L); this.lights.push(L); }
     // counter, register and the clerk on the right near the door
     const wood = M(k === 'bar' ? 0x4a2c1a : 0x7a5a3c, 0.55); const top = M(k === 'bar' ? 0x23140c : 0x3a3a3a, 0.3, 0.1);
     this.box(1, 1, 4.2, 3.6, 0, -3.6, wood); this.box(1.15, 0.06, 4.35, 3.6, 1, -3.6, top, false);
@@ -115,7 +124,41 @@ export class Interiors {
     const sign = textTexture([s.name], '#151515', '#f4e7c8', 1024, 160, 'bold 72px Georgia, serif');
     const sm = new THREE.Mesh(new THREE.PlaneGeometry(4, 0.62), new THREE.MeshStandardMaterial({ map: sign, emissiveMap: sign, emissive: 0xffffff, emissiveIntensity: 0.35 })); sm.position.set(0, H - 0.55, -D + 0.02); this.room.add(sm);
 
-    if (k === 'food' || k === 'cafe' || k === 'bar') {
+    if (k === 'theatre') {
+      // a small screening room: rows of red seats facing a screen with curtains, the concession stand by the door
+      const red = M(0x8a1420, 0.75), dark = M(0x1a1416, 0.8), velvet = M(0x6a0c16, 0.85);
+      const c = document.createElement('canvas'); c.width = 768; c.height = 216;
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; this.film = { c, tex, t: 0, next: 0 }; this.drawFilm();
+      const sx = -1, sw = 6.4, sh = 1.8, sy = 0.5;
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+      scr.position.set(sx, sy + sh / 2, -D + 0.06); this.room.add(scr);
+      this.box(sw + 0.4, 0.2, 0.06, sx, sy - 0.2, -D + 0.04, dark, false, false); this.box(sw + 0.4, 0.2, 0.06, sx, sy + sh, -D + 0.04, dark, false, false);
+      for (const side of [-1, 1]) { // gathered curtains either side of the screen
+        for (let i = 0; i < 5; i++) { const x = sx + side * (sw / 2 + 0.25 + i * 0.17); const m = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, H, 10), velvet); m.position.set(x, H / 2, -D + 0.2 + (i % 2) * 0.06); this.room.add(m); }
+      }
+      this.box(sw + 1.8, 0.35, 0.5, sx, H - 0.35, -D + 0.25, velvet, false, false); // valance
+      const L2 = new THREE.PointLight(0x9fb8ff, 9, 11, 1.4); L2.position.set(sx, 1.6, -D + 1.4); this.room.add(L2); this.lights.push(L2);
+      // four rows of twelve seats; the back of each row is solid, so you reach a seat from the aisles
+      const xs: number[] = []; for (let i = 0; i < 12; i++) xs.push(-5 + i * 0.6);
+      const rows = [-8.1, -6.7, -5.3, -3.9];
+      const cush = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.12, 0.48), red, xs.length * rows.length);
+      const back = new THREE.InstancedMesh(new THREE.BoxGeometry(0.52, 0.62, 0.1), red, xs.length * rows.length);
+      const arm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.22, 0.46), dark, (xs.length + 1) * rows.length);
+      const m4 = new THREE.Matrix4(); let n = 0, a = 0;
+      for (const z of rows) {
+        for (const x of xs) { this.seats.push(new THREE.Vector3(x, 0, z)); m4.makeTranslation(x, 0.42, z); cush.setMatrixAt(n, m4); m4.makeRotationX(-0.12).setPosition(x, 0.78, z + 0.27); back.setMatrixAt(n, m4); n++; }
+        for (let i = 0; i <= xs.length; i++) { m4.makeTranslation(xs[0] - 0.3 + i * 0.6, 0.6, z); arm.setMatrixAt(a++, m4); }
+        this.box(xs.length * 0.6 + 0.1, 0.45, 0.12, xs[0] + (xs.length - 1) * 0.3, 0, z + 0.27, dark, false); // base under the row
+        this.cols.push(this.phys.world.createCollider(RAPIER.ColliderDesc.cuboid(xs.length * 0.3 + 0.05, 0.5, 0.06).setTranslation(...this.world(s, xs[0] + (xs.length - 1) * 0.3, 0.5, z + 0.3, _v).toArray() as [number, number, number]).setRotation(quatY(Math.atan2(s.fx, s.fz))).setCollisionGroups(groups(G.WORLD, 0xffff))));
+      }
+      for (const im of [cush, back, arm]) { im.castShadow = true; im.receiveShadow = true; this.room.add(im); }
+      // aisle lights on the floor along the left wall, a popcorn machine on the counter
+      for (const z of rows) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.2), new THREE.MeshStandardMaterial({ color: 0xffe0a0, emissive: 0xffc060, emissiveIntensity: 1.5 })); st.position.set(-5.85, 0.1, z + 0.6); this.room.add(st); }
+      const glassP = new THREE.MeshStandardMaterial({ color: 0xfff2c0, emissive: 0xffd060, emissiveIntensity: 0.6, transparent: true, opacity: 0.75, roughness: 0.1 });
+      this.box(0.5, 0.6, 0.5, 3.6, 1.03, -2.3, glassP, false); this.box(0.56, 0.08, 0.56, 3.6, 1.63, -2.3, M(0xb01a1a, 0.4), false);
+      const ptex = textTexture(['POPCORN  5', 'SODA  3', 'CANDY  3'], '#1a0a0c', '#ffe9a8', 768, 420, 'bold 64px Georgia, serif');
+      const pm = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.0), new THREE.MeshStandardMaterial({ map: ptex, emissiveMap: ptex, emissive: 0xffffff, emissiveIntensity: 0.5 })); pm.position.set(W / 2 - 0.02, 2.2, -3.6); pm.rotation.y = -Math.PI / 2; this.room.add(pm);
+    } else if (k === 'food' || k === 'cafe' || k === 'bar') {
       // tables and chairs, a menu board
       const tm = M(0x3a2a1e, 0.5), cm = M(0x1e1e1e, 0.6);
       for (const [x, z] of [[-4, -3], [-4, -6.5], [-0.8, -3], [-0.8, -6.5]]) {
@@ -220,6 +263,7 @@ export class Interiors {
   /** the clerk: raises their hands while a gun is pointed at them */
   update(dt: number, threatened: boolean) {
     if (!this.active) return;
+    if (this.film) { this.film.t += dt; if (this.film.t > this.film.next) { this.film.next = this.film.t + 1 / 12; this.drawFilm(); } }
     for (const o of this.room.children) { if (o.userData.spin) o.rotation.y += dt * 2; if (o.userData.swing) o.rotation.z = Math.sin(performance.now() / 700) * 0.04; }
     if (threatened) { this.calm = 0; this.hands = Math.min(1, this.hands + dt * 4); } else { this.calm += dt; if (this.calm > 6) this.hands = Math.max(0, this.hands - dt); }
     this.clerk.animate(dt, 0, { grounded: true, aiming: false, pitch: 0 });
@@ -232,6 +276,43 @@ export class Interiors {
     }
   }
 }
+
+export interface Interiors { drawFilm(): void }
+/** the film: a title card, then a drive past Brookline rooftops at sunset, on a 40 second loop with a flickering old-film look */
+Interiors.prototype.drawFilm = function (this: Interiors) {
+  const f = (this as any).film as { c: HTMLCanvasElement; tex: THREE.CanvasTexture; t: number } | null; if (!f) return;
+  const x = f.c.getContext('2d')!; const w = f.c.width, h = f.c.height; const T = f.t % 40;
+  if (T < 6) {
+    x.fillStyle = '#0c0a08'; x.fillRect(0, 0, w, h);
+    const a = Math.min(1, T / 1.2, (6 - T) / 1.2);
+    x.globalAlpha = a; x.fillStyle = '#f2e6c8'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = 'italic 26px Georgia, serif'; x.fillText('Coolidge Corner Theatre presents', w / 2, h * 0.3);
+    x.font = 'bold 64px Georgia, serif'; x.fillText('THE LAST TROLLEY', w / 2, h * 0.6); x.globalAlpha = 1;
+  } else {
+    const s = T - 6; const sun = Math.max(0, 1 - s / 34);
+    const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, `rgb(${40 + 60 * sun},${30 + 40 * sun},${70 + 30 * sun})`); g.addColorStop(1, `rgb(${230 * sun + 40},${120 * sun + 30},${60 * sun + 40})`);
+    x.fillStyle = g; x.fillRect(0, 0, w, h);
+    x.fillStyle = `rgba(255,${200 * sun + 40},${120 * sun},0.9)`; x.beginPath(); x.arc(w * 0.72, h * (0.35 + 0.5 * (1 - sun)), 26, 0, Math.PI * 2); x.fill();
+    for (const [sp, base, col, step] of [[14, 0.62, '#3a2a38', 46], [40, 0.74, '#241a22', 30], [90, 0.86, '#120c10', 22]] as [number, number, string, number][]) {
+      x.fillStyle = col; const off = (s * sp) % (step * 7);
+      for (let i = -1; i < w / step + 8; i++) {
+        const bx = i * step - off; const r = Math.abs(Math.sin(i * 12.9898 + step) * 43758.5453) % 1; const bh = h * (0.12 + r * 0.22);
+        x.fillRect(bx, h * base - bh, step - 3, bh + h);
+        if (r > 0.6) { x.beginPath(); x.moveTo(bx - 2, h * base - bh); x.lineTo(bx + step / 2, h * base - bh - 18); x.lineTo(bx + step + 1, h * base - bh); x.fill(); }
+      }
+    }
+    // a trolley rolling along in the foreground, its windows lit
+    const tx = ((s * 70) % (w + 260)) - 200, ty = h * 0.8;
+    x.fillStyle = '#0a0607'; x.fillRect(tx, ty - 34, 190, 34); x.fillRect(tx + 92, ty - 56, 3, 22);
+    x.fillStyle = `rgba(255,214,140,${0.5 + 0.5 * (1 - sun)})`; for (let i = 0; i < 7; i++) x.fillRect(tx + 10 + i * 25, ty - 28, 16, 12);
+    x.fillStyle = '#0a0607'; x.fillRect(0, ty, w, h - ty);
+  }
+  // film grain, scratches and a flicker
+  const fl = 0.04 + Math.random() * 0.05; x.fillStyle = `rgba(0,0,0,${fl})`; x.fillRect(0, 0, w, h);
+  x.fillStyle = 'rgba(255,255,255,0.08)'; for (let i = 0; i < 40; i++) x.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+  if (Math.random() < 0.3) { x.fillStyle = 'rgba(255,255,240,0.15)'; x.fillRect(Math.random() * w, 0, 1, h); }
+  f.tex.needsUpdate = true;
+};
 
 function poleTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d')!; x.fillStyle = '#f4f4f4'; x.fillRect(0, 0, 128, 128);

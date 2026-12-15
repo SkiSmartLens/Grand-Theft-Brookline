@@ -248,6 +248,10 @@ export class Game {
         return { reps: set, set, fit: P.fit, done: true };
       },
       fitness: () => this.player.fit,
+      charge: (cost) => { if (this.store.profile.money < cost) return false; this.store.earnLocal(-cost, 0); this.audio.cash(); return true; },
+      sit: (p, yaw) => { const P = this.player; P.teleport(p.x, p.y, p.z); P.yaw = yaw; this.cam.yaw = yaw; this.lastPos.copy(P.pos); P.vel.set(0, 0, 0); P.seat = true; },
+      seated: () => this.player.seat,
+      heal: (n) => { const P = this.player; P.health = Math.min(100, P.health + n); },
     });
     this.radio = new Radio(this.audio);
     // the export yard off Harvard Street: bring the cars on the buyer's list
