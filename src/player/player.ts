@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RAPIER, Physics, G, groups } from '../physics/physics';
 import { Avatar } from './avatar';
 import { damp, angDiff } from '../core/math';
+const _fq = new THREE.Quaternion(), _fe = new THREE.Euler();
 
 export interface MoveInput { fwd: number; right: number; sprint: boolean; jump: boolean; crouch: boolean; camYaw: number; aiming: boolean }
 
@@ -17,6 +18,8 @@ export class Player {
   fit = Math.min(10, Number(localStorage.getItem('gtb_fit')) || 0);
   /** seconds left in the lifting pose at a gym, and how high the dumbbells are (0..1) */
   gym = 0; curl = 0; private bells: THREE.Object3D[] = [];
+  /** standing still for a while: look around, check the time, roll the neck */
+  private idleT = 0; private fidget = -1; private fidT = 0; private fidJ: { o: THREE.Object3D; clean: THREE.Quaternion }[] = []; private fidOn = false;
   /** seconds the parachute has been open (0: closed); chuteReady is set by the game when high enough to open it */
   chute = 0; chuteReady = false;
   readonly R = 0.32; readonly HH = 0.58;
@@ -89,11 +92,34 @@ export class Player {
     this.avatar.root.position.set(this.pos.x, this.pos.y - this.HH - this.R + this.lift, this.pos.z);
     this.avatar.root.rotation.y = this.yaw;
     const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (this.fidOn) { for (const j of this.fidJ) j.o.quaternion.copy(j.clean); this.fidOn = false; }
     this.avatar.animate(dt, sp, { grounded: this.grounded || this.airTime < 0.15, aiming, pitch, crouch: this.crouch, punch: this.punchT, vel: this.vel, vy: this.vel.y, hang: this.chute > 0 });
     const A = this.avatar; const bulk = 1 + 0.018 * this.fit; A.armL.scale.set(bulk, 1, bulk); A.armR.scale.set(bulk, 1, bulk);
     if (sp > 0.6) this.gym = 0;
+    this.idleFidget(dt, sp, aiming);
     if (this.gym > 0) this.liftPose(dt);
     else if (this.bells.length && this.bells[0].visible) { for (const b of this.bells) b.visible = false; if (A.weaponMesh) A.weaponMesh.visible = true; }
+  }
+  private idleFidget(dt: number, sp: number, aiming: boolean) {
+    const A = this.avatar;
+    if (sp > 0.15 || aiming || !this.grounded || this.crouch || this.gym > 0 || this.punchT > 0 || this.inVehicle || this.dead) { this.idleT = 0; this.fidget = -1; return; }
+    this.idleT += dt;
+    if (this.fidget < 0) { if (this.idleT > 7) { this.fidget = Math.floor(Math.random() * 3); this.fidT = 0; } else return; }
+    this.fidT += dt; const D = this.fidget === 1 ? 3.2 : 3.6, t = this.fidT;
+    if (t > D) { this.fidget = -1; this.idleT = 2 + Math.random() * 3; return; }
+    const w = Math.min(1, t / 0.5, (D - t) / 0.5); const ss = w * w * (3 - 2 * w);
+    if (!this.fidJ.length) this.fidJ = [A.head, A.neck, A.armL, A.foreL, A.torso].map((o) => ({ o, clean: new THREE.Quaternion() }));
+    for (const j of this.fidJ) j.clean.copy(j.o.quaternion);
+    const turn = (o: THREE.Object3D, x: number, y: number, z: number) => o.quaternion.multiply(_fq.setFromEuler(_fe.set(x * ss, y * ss, z * ss)));
+    if (this.fidget === 0) { // look around: left, then right, then back
+      const y = Math.sin(t / D * Math.PI * 2) * 0.75; turn(A.neck, 0, y * 0.4, 0); turn(A.head, -0.05, y * 0.6, 0); turn(A.torso, 0, y * 0.15, 0);
+    } else if (this.fidget === 1) { // check the watch on the left wrist
+      turn(A.armL, -0.45, -0.7, 0.05); turn(A.foreL, -1.8, 0, 0); turn(A.head, 0.45, 0.3, 0); turn(A.neck, 0.15, 0.1, 0);
+    } else { // roll the neck and the shoulders
+      const r = t * 2.4; turn(A.neck, 0.15 * Math.max(0, Math.sin(r)), 0, 0.28 * Math.cos(r)); turn(A.head, 0.1 * Math.sin(r), 0, 0.15 * Math.cos(r)); turn(A.torso, -0.04, 0, 0);
+      turn(A.armL, 0.12 * Math.sin(r * 0.5), 0, 0.06);
+    }
+    this.fidOn = true;
   }
   /** dumbbell curls: arms down at the sides, forearms come up on each rep */
   private liftPose(dt: number) {
