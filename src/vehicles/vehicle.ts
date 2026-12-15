@@ -27,6 +27,55 @@ const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness:
 
 export interface DriveInput { throttle: number; brake: number; steer: number; handbrake: boolean; nitro: boolean; pitch?: number }
 
+const _dq = new THREE.Quaternion(), _dl2 = new THREE.Vector3(), _dc = new THREE.Vector3(), _dp = new THREE.Vector3(), _dl = new THREE.Vector3(), _dd = new THREE.Vector3(), _ds = new THREE.Vector3(), _ta = new THREE.Vector3(), _tb = new THREE.Vector3(), _tc = new THREE.Vector3(), _dm = new THREE.Matrix4();
+/** Split the long edges of a non-indexed mesh near `c` (in its own space) until they are shorter than `thr`,
+ * so a dent has vertices to bend. An edge is split only on its own length and position, so the two faces that
+ * share it always agree and the surface stays closed. */
+function refineNear(geo: THREE.BufferGeometry, c: THREE.Vector3, rad: number, thr: number, cap = 60000) {
+  const names = Object.keys(geo.attributes);
+  for (let pass = 0; pass < 5; pass++) {
+    const pos = geo.attributes.position as THREE.BufferAttribute; const P = pos.array as ArrayLike<number>; const n = pos.count; if (n > cap * 3) break;
+    const t2 = thr * thr;
+    const long = (i: number, j: number) => {
+      const ax = P[i * 3], ay = P[i * 3 + 1], az = P[i * 3 + 2], bx = P[j * 3], by = P[j * 3 + 1], bz = P[j * 3 + 2];
+      const l2 = (ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2; if (l2 < t2) return 0;
+      const mx = (ax + bx) / 2 - c.x, my = (ay + by) / 2 - c.y, mz = (az + bz) / 2 - c.z; const h = Math.sqrt(l2) / 2;
+      return mx * mx + my * my + mz * mz < (rad + h) ** 2 ? 1 : 0;
+    };
+    // which edges of each face split (bit 0 ab, 1 bc, 2 ca), and how many faces come out
+    const nt = n / 3; const code = new Uint8Array(nt); let outT = 0;
+    for (let t = 0; t < nt; t++) { const a = t * 3; const k = long(a, a + 1) | (long(a + 1, a + 2) << 1) | (long(a + 2, a) << 2); code[t] = k; outT += 1 + ((k & 1) + ((k >> 1) & 1) + ((k >> 2) & 1)); }
+    if (outT === nt) break;
+    const A = names.map((k) => geo.attributes[k] as THREE.BufferAttribute);
+    const O = A.map((a) => new Float32Array(outT * 3 * a.itemSize)); let w = 0;
+    // a corner is either an original vertex (v >= 0) or the midpoint of two, encoded as -(1 + i * 4 + j) with j in 0..2 relative
+    const put = (u: number, v: number) => {
+      for (let k = 0; k < A.length; k++) { const src = A[k].array as ArrayLike<number>, s = A[k].itemSize, o = O[k];
+        if (v < 0) for (let q = 0; q < s; q++) o[w * s + q] = src[u * s + q]; else for (let q = 0; q < s; q++) o[w * s + q] = (src[u * s + q] + src[v * s + q]) / 2; }
+      w++;
+    };
+    for (let t = 0; t < nt; t++) {
+      const a = t * 3, b = a + 1, cc = a + 2; const k = code[t];
+      // corners: [index, other] where other >= 0 makes it the midpoint
+      const V = (x: number, y = -1) => [x, y];
+      const tri = (p: number[], q: number[], r: number[]) => { put(p[0], p[1]); put(q[0], q[1]); put(r[0], r[1]); };
+      const ab = V(a, b), bc = V(b, cc), ca = V(cc, a), va = V(a), vb = V(b), vc = V(cc);
+      switch (k) {
+        case 0: tri(va, vb, vc); break;
+        case 7: tri(va, ab, ca); tri(ab, vb, bc); tri(ca, bc, vc); tri(ab, bc, ca); break;
+        case 1: tri(va, ab, vc); tri(ab, vb, vc); break;
+        case 2: tri(va, vb, bc); tri(va, bc, vc); break;
+        case 4: tri(va, vb, ca); tri(ca, vb, vc); break;
+        case 3: tri(ab, vb, bc); tri(va, ab, bc); tri(va, bc, vc); break;
+        case 6: tri(bc, vc, ca); tri(vb, bc, ca); tri(vb, ca, va); break;
+        case 5: tri(ca, va, ab); tri(vc, ca, ab); tri(vc, ab, vb); break;
+      }
+    }
+    names.forEach((k, i) => geo.setAttribute(k, new THREE.BufferAttribute(O[i], A[i].itemSize, A[i].normalized)));
+  }
+  geo.clearGroups();
+}
+
 export class Vehicle {
   T: CarType; M: CarModel;
   body: RAPIER.RigidBody; ctrl: RAPIER.DynamicRayCastVehicleController; collider: RAPIER.Collider;
@@ -43,7 +92,7 @@ export class Vehicle {
   private prev = { p: new THREE.Vector3(), q: new THREE.Quaternion() }; private cur = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   tank?: TankRig; gunCool = 0;
   plane?: PlaneRig; heli?: HeliRig; air = false; private fl = { roll: 0, pitch: 0, yaw: 0, thr: 0 };
-  smokeT = 0; lastImpact = 0; onDamage?: (amount: number) => void;
+  smokeT = 0; lastImpact = 0; dented = 0; cracked = false; private glassOrig: THREE.Material | null = null; onDamage?: (amount: number) => void;
   netTarget: { p: THREE.Vector3; q: THREE.Quaternion; v: THREE.Vector3; t: number } | null = null;
 
   constructor(public phys: Physics, type: number, x: number, y: number, z: number, rot: number, opts: { id: string; color?: string; mods?: CarMods; remote?: boolean }) {
@@ -274,6 +323,70 @@ export class Vehicle {
     this.health = Math.max(0, this.health - a); this.onDamage?.(a);
     // dents: darken and roughen the paint as it takes hits
     this.paint.roughness = Math.min(0.8, 0.38 + (100 - this.health) * 0.004); this.paint.clearcoat = Math.max(0, 0.8 - (100 - this.health) * 0.008);
+  }
+
+  /** crumple the body where it was hit: `at` is the hit point in world space, `amount` how far (m) the metal goes in at the centre.
+   * The panels around it are pushed in toward the middle of the car, the creased faces catch the light, and a hard hit cracks the glass. */
+  dent(at: THREE.Vector3, amount: number, radius = 0.95) {
+    if (this.tank || this.heli || this.plane || this.remote || amount < 0.01) return;
+    amount = Math.min(0.32, amount); this.dented = Math.min(3, this.dented + amount);
+    const wheels = new Set<THREE.Object3D>(this.wheels);
+    this.chassis.updateWorldMatrix(true, true);
+    const centre = this.chassis.localToWorld(_dc.set(0, this.T.H * 0.45, 0));
+    const push = _dp.copy(centre).sub(at); push.y *= 0.35; if (push.lengthSq() < 1e-6) push.set(0, -1, 0); push.normalize();
+    const meshes: THREE.Mesh[] = [];
+    this.chassis.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.visible) { let w: THREE.Object3D | null = o; while (w) { if (wheels.has(w)) return; w = w.parent; } meshes.push(o as THREE.Mesh); } });
+    for (const m of meshes) {
+      if (!m.geometry.attributes.position || (m.material as THREE.Material & { isMeshBasicMaterial?: boolean }).isMeshBasicMaterial) continue;
+      if (!m.userData.ownGeo) { m.userData.origGeo = m.geometry; m.geometry = m.geometry.clone(); m.userData.ownGeo = true; }
+      const inv = _dm.copy(m.matrixWorld).invert(); const pl = _dl.copy(at).applyMatrix4(inv);
+      const sc = _ds.setFromMatrixScale(m.matrixWorld).x || 1; const r = radius / sc;
+      const dl = _dd.copy(push).transformDirection(inv).multiplyScalar(amount / sc);
+      if (!m.geometry.index && (m.material === this.paint || m.material === trimMat || m === this.head || m === this.tail)) refineNear(m.geometry, pl, r, 0.16 / sc);
+      const pos = m.geometry.attributes.position as THREE.BufferAttribute; const moved = new Uint8Array(pos.count); let any = false;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); const d = Math.hypot(x - pl.x, y - pl.y, z - pl.z); if (d >= r) continue;
+        const f = (1 - d / r) ** 2 * (0.75 + 0.55 * Math.sin(x * 13.1 + y * 7.3 + z * 9.7) * Math.sin(z * 11.3 - x * 5.1 + y * 3.7)); // uneven, like real sheet metal
+        pos.setXYZ(i, x + dl.x * f, y + dl.y * f, z + dl.z * f); moved[i] = 1; any = true;
+      }
+      if (!any) continue;
+      pos.needsUpdate = true;
+      if (m.geometry.index) m.geometry.computeVertexNormals();
+      else { // flat creases on the faces that moved
+        const nr = m.geometry.attributes.normal as THREE.BufferAttribute | undefined;
+        if (nr) for (let i = 0; i + 2 < pos.count; i += 3) {
+          if (!moved[i] && !moved[i + 1] && !moved[i + 2]) continue;
+          _ta.fromBufferAttribute(pos, i); _tb.fromBufferAttribute(pos, i + 1); _tc.fromBufferAttribute(pos, i + 2);
+          _tb.sub(_ta); _tc.sub(_ta); _tb.cross(_tc); if (_tb.lengthSq() < 1e-12) continue; _tb.normalize();
+          for (let k = 0; k < 3; k++) nr.setXYZ(i + k, _tb.x, _tb.y, _tb.z);
+        }
+        if (nr) nr.needsUpdate = true;
+      }
+      m.geometry.computeBoundingSphere();
+    }
+    // a hard hit cracks the windows: they go milky and stop being see-through
+    if (amount > 0.12 && !this.cracked) {
+      this.cracked = true; this.glassOrig = this.glassMesh.material as THREE.Material; const g = (this.glassMesh.material as THREE.MeshPhysicalMaterial).clone();
+      g.color.setHex(0x9aa4ab); g.roughness = 0.55; g.opacity = Math.max(g.opacity ?? 1, 0.82); g.transparent = true;
+      this.chassis.traverse((o) => { const mm = o as THREE.Mesh; if (mm.isMesh && mm.material === this.glassMesh.material && mm !== this.glassMesh) mm.material = g; });
+      this.glassMesh.material = g;
+    }
+  }
+
+  /** dent the body on the side that faces `dir` (world space, from the car's centre outward) */
+  dentToward(dir: THREE.Vector3, amount: number) {
+    const q = _dq.copy(this.group.quaternion).invert(); const l = _dl2.set(dir.x, 0, dir.z).applyQuaternion(q); l.y = 0; const n = l.length(); if (n < 1e-4) return; l.divideScalar(n);
+    const hl = this.T.L / 2 - 0.05, hw = this.T.W / 2 - 0.05; const t = Math.min(hl / Math.max(Math.abs(l.x), 1e-3), hw / Math.max(Math.abs(l.z), 1e-3));
+    this.chassis.updateWorldMatrix(true, false);
+    this.dent(this.chassis.localToWorld(_dl2.set(l.x * t, this.T.H * 0.42, l.z * t)), amount);
+  }
+
+  /** a body shop fix: panels back in shape, new glass */
+  undent() {
+    if (!this.dented && !this.cracked) return;
+    this.chassis.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.userData.ownGeo) { m.geometry.dispose(); m.geometry = m.userData.origGeo; m.userData.ownGeo = false; } });
+    if (this.cracked && this.glassOrig) { const g = this.glassMesh.material; this.chassis.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.material === g) m.material = this.glassOrig!; }); }
+    this.dented = 0; this.cracked = false; this.glassOrig = null;
   }
 
   /** before physics: remember the previous pose for interpolation */

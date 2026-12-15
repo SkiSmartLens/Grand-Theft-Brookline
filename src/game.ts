@@ -141,7 +141,7 @@ export class Game {
     // Sudsy's Car Wash on Tappan Street (the respray from Ivaan's version)
     this.respray = new Respray({
       phys: this.phys, scene: this.gfx.scene, height: (x, z) => this.streamer.terrain.height(x, z),
-      car: () => { const c = this.car; if (!c) return null; return { pos: c.pos(), speed: c.speed(), health: c.health, setColor: (k) => c.setColor(k), repair: () => { c.health = 100; c.burning = 0; c.paint.roughness = 0.38; c.paint.clearcoat = 0.8; } }; },
+      car: () => { const c = this.car; if (!c) return null; return { pos: c.pos(), speed: c.speed(), health: c.health, setColor: (k) => c.setColor(k), repair: () => { c.health = 100; c.burning = 0; c.undent(); c.paint.roughness = 0.38; c.paint.clearcoat = 0.8; } }; },
       wanted: () => this.police.level, copsNear: (p, r) => this.traffic.cops().some((d) => d.v.pos().distanceTo(p) < r) || this.peds.cops().some((o) => o.pos.distanceTo(p) < r),
       money: () => this.store.profile.money, pay: (n) => this.store.earnLocal(n, 0), clearWanted: () => this.police.clear(),
       toast: (t, k) => this.hud.toast(t, k), big: (a, b) => { this.hud.toast(`${a}  ${b}`, 'good'); this.audio.cash(); }, help: (t) => this.hud.help(t), sound: () => this.audio.click(),
@@ -508,7 +508,7 @@ export class Game {
     if (this.car) {
       const lv = this.car.body.linvel(); const v = new THREE.Vector3(lv.x, lv.y, lv.z);
       const dv = v.distanceTo(this.lastVel); this.prevCarVel.copy(this.lastVel); this.lastVel.copy(v);
-      if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.audio.crash(dv); this.cred.lose(); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
+      if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.crumple(this.car, dv); this.audio.crash(dv); this.cred.lose(); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
       let air = true; for (let i = 0; i < 4; i++) if (this.car.ctrl.wheelIsInContact(i)) air = false;
       if (air && !this.car.plane && !this.car.heli && !this.stunts.armed) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
       if (!this.waitGround) this.streetCred(dt, air);
@@ -629,6 +629,20 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ weapons
+  /** a crash: the player's car crumples where it hit, and so does a car it hit */
+  private crumple(car: Vehicle, dv: number) {
+    const pv = this.prevCarVel; const sp = Math.hypot(pv.x, pv.z); if (sp < 1) return;
+    const amt = Math.min(0.32, (dv - 6) * 0.02); const dir = new THREE.Vector3(pv.x / sp, 0, pv.z / sp);
+    car.dentToward(dir, amt);
+    // the car it ran into takes the same hit on the side that faces us
+    const c = car.pos(); const front = c.clone().addScaledVector(dir, car.T.L / 2 + 0.6);
+    for (const o of this.vehicles.values()) {
+      if (o === car || o.remote) continue; const q = o.pos(); if (Math.hypot(q.x - front.x, q.z - front.z) > o.T.L / 2 + 1.4) continue;
+      o.dentToward(new THREE.Vector3(c.x - q.x, 0, c.z - q.z), amt * 0.9);
+      o.damage((dv - 7) * 2.2); this.carCheck(o);
+    }
+  }
+
   ownedWeapons() { return this.store.weapons().filter((w) => WEAPONS[w]).sort((a, b) => WEAPONS[a].slot - WEAPONS[b].slot); }
   selectWeapon(id: string) {
     if (!WEAPONS[id] || (!this.store.weapons().includes(id) && id !== 'fists')) return;
@@ -678,7 +692,7 @@ export class Game {
       if (d.slot > 0) this.weapons.shotFx(d, muzzle, hits);
       const perPlayer = new Map<string, number>();
       for (const h of hits) {
-        if (h.kind === 'vehicle' && h.id) { const v = this.vehicles.get(h.id); if (v && !v.remote) { v.damage(d.dmg * 0.18); this.carCheck(v); if (v.T.id === 'police' && v !== this.car) this.police.crime('shootCop', h.point); } }
+        if (h.kind === 'vehicle' && h.id) { const v = this.vehicles.get(h.id); if (v && !v.remote) { v.damage(d.dmg * 0.18); v.dent(new THREE.Vector3(h.point.x, h.point.y, h.point.z), Math.min(0.06, d.dmg * 0.0012), 0.25); this.carCheck(v); if (v.T.id === 'police' && v !== this.car) this.police.crime('shootCop', h.point); } }
         if (h.kind === 'player' && h.id) perPlayer.set(h.id, (perPlayer.get(h.id) ?? 0) + 1);
         if (h.kind === 'ped' && h.ped) this.peds.hurt(h.ped as any, d.dmg, aimDir, true, d.slot === 0 ? 2 : Math.min(6, d.dmg * 0.08));
       }
@@ -729,7 +743,7 @@ export class Game {
       const m = v.body.mass(); const k = (1 - d / (radius * 1.3)) * Math.min(1, 2600 / m); const dir = p.clone().sub(at).normalize(); // heavy armour barely moves
       v.body.applyImpulse({ x: dir.x * m * 9 * k, y: m * (5 + 6 * k) * (m > 5000 ? k : 1), z: dir.z * m * 9 * k }, true);
       v.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * m * 4 * k, y: (Math.random() - 0.5) * m * 2 * k, z: (Math.random() - 0.5) * m * 4 * k }, true);
-      v.damage(dmg * 0.75 * k); this.carCheck(v);
+      v.damage(dmg * 0.75 * k); v.dent(p.clone().lerp(at, Math.min(0.9, 1.6 / Math.max(d, 0.5))), 0.3 * k, 1.6); this.carCheck(v);
       if (v === this.car) this.hurtMe(dmg * 0.25 * k);
     }
     if (local) { this.demo.blast(at, radius, dmg); this.robbery.hit(at, dmg, radius); }
