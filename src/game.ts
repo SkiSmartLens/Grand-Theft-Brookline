@@ -42,6 +42,7 @@ import { Races } from './world/races';
 import { Stunts } from './world/stunts';
 import { Radio } from './core/radio';
 import { Exports } from './world/exports';
+import { Armored } from './world/armored';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -223,6 +224,13 @@ export class Game {
       pay: (n) => this.earn('delivery', n), toast: (t, k) => this.hud.toast(t, k), help: (t) => this.hud.help(t), big: (t, k) => this.hud.banner(t, k),
       beep: (hi) => this.audio.beep(hi), cash: () => {},
     });
+    // cash trucks doing their rounds: crack one open for the bags inside
+    this.armored = new Armored({
+      traffic: this.traffic, exists: (v) => this.vehicles.get(v.id) === v, wanted: () => this.police.level,
+      player: () => ({ pos: this.player.pos, dead: this.player.dead, busy: this.robbery.inside || !!this.ride || this.races.active }),
+      drop: (x, y, z, amt) => this.makePickup(x, y + 0.45, z, amt), alarm: () => this.police.report('heist'),
+      toast: (t, k) => this.hud.toast(t, k), groundY: (x, z) => this.groundY(x, z),
+    });
     this.stunts = new Stunts({
       scene: this.gfx.scene, phys: this.phys, roads: this.roads, home: START, groundY: (x, z) => this.groundY(x, z),
       clearParking: (x, z, r) => { this.streamer.noParking.push({ x, z, r }); for (const c of this.streamer.parkedNear(x, z, r)) this.streamer.take(c); this.streamer.markDirty(); },
@@ -396,7 +404,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; races!: Races; stunts!: Stunts; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; races!: Races; stunts!: Stunts; armored!: Armored; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -507,7 +515,7 @@ export class Game {
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt); this.shopTick(dt, U.time.value);
-    this.respray?.update(dt); this.jobs.update(dt); this.races.update(dt); this.stunts.update(dt); this.exports.update(dt); this.radio.update(!!this.car && !P.dead);
+    this.respray?.update(dt); this.jobs.update(dt); this.races.update(dt); this.stunts.update(dt); this.armored.update(dt); this.exports.update(dt); this.radio.update(!!this.car && !P.dead);
     this.trolleys?.update(dt, this.car ? this.car.pos() : P.pos, this.gfx.camera.position, this.ride?.T ?? null);
     if (!this.ride && !this.car && !P.dead && this.trolleys && !this.robbery.inside) this.trainStop(I.enabled && I.hit('KeyE'));
 
@@ -558,6 +566,7 @@ export class Game {
     // police: flashing red and blue while the chase is on
     if (this.respray) blips.push({ x: this.respray.at.x, z: this.respray.at.z, color: '#4fb4ff', label: "Sudsy's respray", size: 6 });
     blips.push({ x: this.exports.at.x, z: this.exports.at.z, color: '#46d0ff', label: 'Export yard', size: 6 });
+    { const a = this.armored.blip(); if (a) blips.push({ x: a.x, z: a.z, color: '#e8b53a', label: 'Cash truck', size: 7 }); }
     for (const r of this.stunts.blips()) blips.push({ x: r.x, z: r.z, color: r.done ? '#9a6a3a' : '#ff9a2e', label: 'Stunt jump', size: 4 });
     for (const r of this.races.blips()) blips.push({ x: r.x, z: r.z, color: r.next ? '#ffffff' : '#ff4fd8', label: r.label || undefined, size: r.next ? 7 : 5 });
     { const j = this.jobs.blip(); if (j) blips.push({ x: j.x, z: j.z, color: '#ffc83a', label: this.jobs.stage === 'ride' ? `Drop-off (${Math.ceil(this.jobs.left)} s)` : 'Fare', size: 7 }); }

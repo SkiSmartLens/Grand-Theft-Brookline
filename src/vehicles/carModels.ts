@@ -26,6 +26,7 @@ export const CAR_TYPES: CarType[] = [
   { id: 'plane', n: 'Light Aircraft', L: 7.6, W: 1.5, H: 2.0, max: 70, acc: 9.5, grip: 7, mass: 1100, shape: 'plane', drive: 'awd', cols: ['#ffffff'] },
   { id: 'taxi', n: 'Brookline Cab', L: 4.8, W: 1.86, H: 1.47, max: 54, acc: 9.5, grip: 7.2, mass: 1500, shape: 'taxi', drive: 'fwd', cols: ['#f2c230'] },
   { id: 'heli', n: 'Helicopter', L: 4.0, W: 1.75, H: 2.3, max: 46, acc: 9, grip: 7, mass: 1300, shape: 'heli', drive: 'awd', cols: ['#ffffff'] },
+  { id: 'armored', n: 'Armored Cash Truck', L: 6.4, W: 2.3, H: 2.75, max: 38, acc: 6.5, grip: 6.2, mass: 6500, shape: 'armored', drive: 'rwd', cols: ['#dcdedf', '#40464d'] },
 ];
 export const TYPE_BY_ID: Record<string, number> = Object.fromEntries(CAR_TYPES.map((t, i) => [t.id, i]));
 /** shop vehicle -> car type */
@@ -83,6 +84,7 @@ export function buildCarModel(T: CarType): CarModel {
     addInterior(inter, -0.3, 0.8, Wd, 0.3);
     return finish(T, { paint, glass, trim, inter, head, tail, wr, wf, wb, wz: Wd / 2 - 0.16, hl, belt: 1, seams: [], seat: new THREE.Vector3(-0.2, 1.1, 0.3) });
   }
+  if (s === 'armored') return armoredModel(T);
   // lower body side profile with wheel arches
   const sh = new THREE.Shape(); sh.moveTo(-hl + 0.2, gc);
   sh.lineTo(wb - ar, gc); sh.absarc(wb, wr, ar, Math.PI, 0, true); sh.lineTo(wb + ar, gc); sh.lineTo(wf - ar, gc); sh.absarc(wf, wr, ar, Math.PI, 0, true); sh.lineTo(wf + ar, gc);
@@ -153,6 +155,59 @@ export function buildCarModel(T: CarType): CarModel {
   }
   addInterior(inter, cabinMid, belt, Wd, xW);
   return finish(T, { paint, glass, trim, inter, head, tail, bar, wr, wf, wb, wz: Wd / 2 - 0.16, hl, belt, seams, seat: new THREE.Vector3(cabinMid + 0.1, belt - 0.1, 0.38) });
+}
+
+/** a cash-in-transit truck: a short cab with small armoured windows and a tall steel box behind it,
+ *  gold stripes, gun ports, a roof hatch and double doors at the back */
+function armoredModel(T: CarType): CarModel {
+  const L = T.L, Wd = T.W, H = T.H, hl = L / 2; const wr = 0.48, ar = wr + 0.09, wf = hl - 1.15, wb = -hl + 1.4, gc = 0.5, top = 1.48;
+  const DK = [0.045, 0.045, 0.05], CH = [0.75, 0.76, 0.78], RB = [0.06, 0.06, 0.065], P1 = [1, 1, 1], GOLD = [0.78, 0.58, 0.16], STEEL = [0.32, 0.33, 0.35];
+  const paint: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], trim: THREE.BufferGeometry[] = [], inter: THREE.BufferGeometry[] = [], head: THREE.BufferGeometry[] = [], tail: THREE.BufferGeometry[] = [];
+  // lower body, full length, with both wheel arches
+  const sh = new THREE.Shape(); sh.moveTo(-hl, gc);
+  sh.lineTo(wb - ar, gc); sh.absarc(wb, wr, ar, Math.PI, 0, true); sh.lineTo(wb + ar, gc); sh.lineTo(wf - ar, gc); sh.absarc(wf, wr, ar, Math.PI, 0, true); sh.lineTo(wf + ar, gc);
+  sh.lineTo(hl - 0.15, gc); sh.quadraticCurveTo(hl, gc, hl, gc + 0.2); sh.lineTo(hl, top - 0.18); sh.quadraticCurveTo(hl, top, hl - 0.2, top); sh.lineTo(-hl, top); sh.closePath();
+  paint.push(vc(extrudeSide(sh, Wd, 0.05), P1));
+  for (const x of [wf, wb]) trim.push(vc(new THREE.CylinderGeometry(ar - 0.01, ar - 0.01, Wd - 0.14, 18, 1, true, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(x, wr, 0), [0.03, 0.03, 0.03]));
+  // cab: armoured glass is small and thick
+  const cx0 = hl - 2.05, cx1 = hl - 0.5; const cab = new THREE.Shape();
+  cab.moveTo(cx0, top - 0.02); cab.lineTo(cx1, top - 0.02); cab.lineTo(cx1 - 0.32, 2.38); cab.quadraticCurveTo(cx1 - 0.38, 2.45, cx1 - 0.5, 2.45); cab.lineTo(cx0, 2.45); cab.closePath();
+  paint.push(vc(extrudeSide(cab, Wd - 0.08, 0.05), P1));
+  const ws = new THREE.BoxGeometry(0.05, 0.62, Wd - 0.5); ws.rotateZ(Math.atan2(0.32, 0.88)); ws.translate(cx1 - 0.15, 1.95, 0); glass.push(vc(ws, DK));
+  for (const z of [1, -1]) {
+    glass.push(boxG(0.62, 0.42, 0.02, cx1 - 0.85, 2.0, z * (Wd / 2 - 0.035), DK));
+    trim.push(boxG(0.7, 0.05, 0.03, cx1 - 0.85, 2.24, z * (Wd / 2 - 0.03), STEEL), boxG(0.7, 0.05, 0.03, cx1 - 0.85, 1.76, z * (Wd / 2 - 0.03), STEEL));
+    trim.push(boxG(0.03, 1.0, 0.02, cx1 - 1.25, 1.55, z * (Wd / 2 + 0.003), DK)); // cab door seam
+    trim.push(boxG(0.16, 0.04, 0.03, cx1 - 1.12, 1.62, z * (Wd / 2 + 0.01), CH)); // handle
+    trim.push(boxG(0.08, 0.32, 0.18, cx1 - 0.25, 2.0, z * (Wd / 2 + 0.16), DK), boxG(0.05, 0.05, 0.22, cx1 - 0.25, 2.0, z * (Wd / 2 + 0.05), DK)); // mirrors
+  }
+  // the vault box behind the cab, taller than it
+  paint.push(boxG(hl - 2.1 + hl, H - top + 0.02, Wd, (cx0 - 0.05 - hl) / 2, (H + top) / 2 - 0.01, 0, P1));
+  paint.push(boxG(hl - 2.2 + hl, 0.05, Wd - 0.16, (cx0 - 0.1 - hl) / 2, H + 0.02, 0, P1));
+  for (const y of [1.15, H - 0.22]) trim.push(boxG(y > 2 ? hl - 2.15 + hl : L - 0.3, 0.13, Wd + 0.014, y > 2 ? (cx0 - 0.08 - hl) / 2 : -0.05, y, 0, GOLD));
+  for (const z of [1, -1]) {
+    for (const x of [-1.7, -0.5, 0.45]) { trim.push(vc(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 12).rotateX(Math.PI / 2).translate(x, 1.95, z * (Wd / 2 + 0.008)), DK)); trim.push(vc(new THREE.TorusGeometry(0.075, 0.015, 6, 14).translate(x, 1.95, z * (Wd / 2 + 0.012)), STEEL)); }
+    for (let i = 0; i < 7; i++) trim.push(boxG(0.012, H - top - 0.4, 0.012, -hl + 0.5 + i * 0.6, (H + top) / 2, z * (Wd / 2 + 0.004), [0.62, 0.63, 0.64])); // panel seams
+    trim.push(boxG(0.1, 0.06, 0.04, -hl + 0.3, H - 0.4, z * (Wd / 2 + 0.01), [0.9, 0.5, 0.1])); // side marker
+  }
+  // roof: hatch, vents and a strobe
+  trim.push(boxG(0.8, 0.06, 0.8, -0.6, H + 0.05, 0, STEEL), boxG(0.5, 0.12, 0.35, -2.0, H + 0.08, 0.5, STEEL), boxG(0.5, 0.12, 0.35, -2.0, H + 0.08, -0.5, STEEL));
+  // rear double doors
+  trim.push(boxG(0.03, H - 0.75, 0.025, -hl - 0.012, (H + 0.75) / 2, 0, DK));
+  for (const z of [1, -1]) { trim.push(boxG(0.03, H - 0.75, 0.02, -hl - 0.012, (H + 0.75) / 2, z * (Wd / 2 - 0.08), DK)); trim.push(boxG(0.04, 0.05, 0.22, -hl - 0.03, 1.55, z * 0.2, CH)); for (const y of [1.1, 2.3]) trim.push(boxG(0.05, 0.14, 0.08, -hl - 0.02, y, z * (Wd / 2 - 0.12), STEEL)); }
+  glass.push(boxG(0.02, 0.22, 0.32, -hl - 0.015, 2.2, 0.35, DK), boxG(0.02, 0.22, 0.32, -hl - 0.015, 2.2, -0.35, DK));
+  // bumpers, grille, step, frame
+  trim.push(boxG(0.22, 0.28, Wd + 0.04, hl + 0.06, 0.62, 0, RB), boxG(0.3, 0.2, Wd - 0.1, -hl - 0.1, 0.6, 0, RB), boxG(0.3, 0.05, Wd - 0.7, -hl - 0.17, 0.5, 0, STEEL));
+  trim.push(boxG(0.04, 0.42, Wd * 0.62, hl + 0.005, 1.08, 0, [0.02, 0.02, 0.025]));
+  for (let i = 0; i < 5; i++) trim.push(boxG(0.045, 0.025, Wd * 0.6, hl + 0.01, 0.92 + i * 0.08, 0, CH));
+  trim.push(boxG(0.02, 0.12, 0.38, hl + 0.18, 0.63, 0, [1.3, 1.3, 1.25]), boxG(0.02, 0.12, 0.38, -hl - 0.25, 0.75, 0, [1.3, 1.3, 1.25]));
+  trim.push(boxG(wf - wb - 2 * ar - 0.1, 0.1, Wd + 0.01, (wf + wb) / 2, gc + 0.06, 0, DK));
+  for (const z of [1, -1]) {
+    trim.push(boxG(0.03, 0.22, 0.42, hl + 0.01, 1.28, z * (Wd / 2 - 0.3), DK)); head.push(boxG(0.04, 0.16, 0.34, hl + 0.025, 1.28, z * (Wd / 2 - 0.3), [1, 1, 1]));
+    tail.push(boxG(0.04, 0.3, 0.14, -hl - 0.01, 1.05, z * (Wd / 2 - 0.18), [1, 1, 1]), boxG(0.04, 0.08, 0.1, -hl - 0.01, H - 0.12, z * (Wd / 2 - 0.25), [1, 1, 1]));
+  }
+  addInterior(inter, cx0 + 0.7, top, Wd, cx1 - 0.1);
+  return finish(T, { paint, glass, trim, inter, head, tail, wr, wf, wb, wz: Wd / 2 - 0.2, hl, belt: top, seams: [cx1 - 1.25], seat: new THREE.Vector3(cx0 + 0.75, 1.42, 0.45) });
 }
 
 function addInterior(inter: THREE.BufferGeometry[], mid: number, belt: number, Wd: number, xW: number) {

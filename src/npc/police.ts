@@ -9,7 +9,7 @@ import type { Peds } from './peds';
 import type { Roads } from './roads';
 import type { Vehicle } from '../vehicles/vehicle';
 
-export type Crime = 'hurt' | 'kill' | 'hurtCop' | 'killCop' | 'gunfire' | 'jack' | 'shootCop' | 'ramCop' | 'rob' | 'robSeen';
+export type Crime = 'hurt' | 'kill' | 'hurtCop' | 'killCop' | 'gunfire' | 'jack' | 'shootCop' | 'ramCop' | 'rob' | 'robSeen' | 'heist';
 
 export interface PoliceHost {
   phys: Physics; traffic: Traffic; peds: Peds; roads: Roads;
@@ -23,7 +23,7 @@ export interface PoliceHost {
 const HEAT: Record<Crime, [number, number]> = {
   // [added heat, at least this many stars]
   hurt: [0.6, 1], kill: [1, 1], gunfire: [0.5, 1], jack: [0.8, 1],
-  hurtCop: [1.4, 2], shootCop: [1.2, 2], ramCop: [0.9, 1], killCop: [2, 3], rob: [1.5, 1], robSeen: [1, 1],
+  hurtCop: [1.4, 2], shootCop: [1.2, 2], ramCop: [0.9, 1], killCop: [2, 3], rob: [1.5, 1], robSeen: [1, 1], heist: [2.4, 2],
 };
 const CRUISERS = [0, 1, 2, 3, 4, 6];
 const _a = new THREE.Vector3(), _b = new THREE.Vector3();

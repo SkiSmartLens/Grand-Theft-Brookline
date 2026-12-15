@@ -28,6 +28,7 @@ const TYPES = ['taxi', 'taxi', 'sedan', 'sedan', 'hatch', 'hatch', 'wagon', 'hyb
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 const drivable = (e: Edge) => e.cls >= 1 && e.hw >= 2.2 && e.len > 3;
 
+export type { Driver };
 export class Traffic {
   list: Driver[] = []; max = 16; private spawnT = 0; private time = 0;
   /** where the police are heading (the player, or where they were last seen) and whether to ram */
@@ -72,7 +73,7 @@ export class Traffic {
     return opts[0];
   }
 
-  private spawn(fx: number, fz: number, byCam: boolean, cop = false): Driver | null {
+  private spawn(fx: number, fz: number, byCam: boolean, cop = false, type?: string): Driver | null {
     const R = this.H.roads;
     for (let tries = 0; tries < 10; tries++) {
       const a = Math.random() * Math.PI * 2, r = 70 + Math.random() * 150;
@@ -90,7 +91,7 @@ export class Traffic {
       if (this.list.some((o) => { const p = o.v.pos(); return (p.x - _a.x) ** 2 + (p.z - _a.z) ** 2 < 144; })) continue;
       // heading: the car's nose is its local +x; atan2(dx, dz) is the travel direction
       const rot = yaw - Math.PI / 2;
-      const v = this.H.makeCar(cop ? 'police' : TYPES[Math.floor(Math.random() * TYPES.length)], _a.x, _a.z, rot); if (!v) return null;
+      const v = this.H.makeCar(cop ? 'police' : type ?? TYPES[Math.floor(Math.random() * TYPES.length)], _a.x, _a.z, rot); if (!v) return null;
       const sp = this.cruiseFor(e) * 0.7; v.body.setLinvel({ x: Math.sin(yaw) * sp, y: 0, z: Math.cos(yaw) * sp }, true);
       const drv: Driver = { v, edge: ei, u, dir, next: null, cruise: this.cruiseFor(e) * (0.85 + Math.random() * 0.25), stuckT: 0, panicT: 0, hp: v.health,
         inp: { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false }, seed: Math.random(), waitT: 0, fig: this.seat(v, cop), revT: 0, tries: 0, passT: 0, blockT: 0 };
@@ -103,6 +104,8 @@ export class Traffic {
   /** a police cruiser joins the chase, somewhere out of sight around `at` */
   spawnCop(at: THREE.Vector3) { if (this.chase && !this.field.size) { this.buildField(this.chase.at); this.fieldT = 1.5; } return this.spawn(at.x, at.z, true, true); }
   cops() { return this.list.filter((d) => d.cop); }
+  /** a car of a given kind joins the traffic somewhere out of sight around `at` */
+  spawnType(type: string, at: THREE.Vector3) { const d = this.spawn(at.x, at.z, true, false, type); if (d) d.cruise *= 0.85; return d; }
   /** officers get out: the cruiser stops where it is with its lights going */
   park(d: Driver) { d.out = true; d.fig.parent?.remove(d.fig); d.inp.throttle = 0; d.inp.brake = 0; d.inp.handbrake = true; d.inp.steer = 0; }
   /** the chase is over: cruisers with drivers go back to patrolling; empty ones stay where they are, free to take */
