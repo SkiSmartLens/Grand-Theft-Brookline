@@ -1,0 +1,171 @@
+// Shops you can walk into. Every storefront around Coolidge Corner has a door: press E there and you
+// step inside a lit shop built for its kind of business (aisles and fridges for a market or pharmacy,
+// tables and a menu board for a restaurant or cafe, a back bar for a bar), with a clerk behind the
+// counter. Point a gun at the clerk to rob the register. The room is built high above the store's own
+// spot, so the map and the world around keep going while you are in it.
+import * as THREE from 'three';
+import { Physics, G, groups, RAPIER, quatY } from '../physics/physics';
+import { Avatar } from '../player/avatar';
+
+export interface StoreFront { id: number; name: string; kind: string; x: number; y: number; z: number; fx: number; fz: number; robbedAt: number }
+
+const LIFT = 900; // how far above the street the room is built
+const W = 12, D = 10, H = 3.3;
+const WALL: Record<string, number> = { market: 0xe9e4d6, pharmacy: 0xf2f2f0, shop: 0xe8e1d4, food: 0x8a3b2a, cafe: 0xc9b28f, bar: 0x2f2320 };
+const _v = new THREE.Vector3();
+
+function tileTexture(a: string, b: string, n = 8) {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d')!;
+  const s = 256 / n; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { x.fillStyle = (i + j) % 2 ? a : b; x.fillRect(i * s, j * s, s, s); }
+  x.strokeStyle = 'rgba(0,0,0,.18)'; x.lineWidth = 2; for (let i = 0; i <= n; i++) { x.beginPath(); x.moveTo(i * s, 0); x.lineTo(i * s, 256); x.stroke(); x.beginPath(); x.moveTo(0, i * s); x.lineTo(256, i * s); x.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+function textTexture(lines: string[], bg: string, fg: string, w = 512, h = 256, font = 'bold 54px Helvetica, Arial, sans-serif') {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d')!; x.fillStyle = bg; x.fillRect(0, 0, w, h);
+  x.fillStyle = fg; x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle'; lines.forEach((l, i) => x.fillText(l, w / 2, (h / (lines.length + 1)) * (i + 1)));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const M = (c: number, r = 0.7, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+
+export class Interiors {
+  group = new THREE.Group(); active: StoreFront | null = null; clerk: Avatar;
+  private room = new THREE.Group(); private cols: RAPIER.Collider[] = []; private lights: THREE.PointLight[] = [];
+  private clerkSpot = new THREE.Vector3(); private clerkYaw = 0; private hands = 0; private calm = 0;
+  /** robbery in progress: 0..1 */
+  progress = 0; alarmed = false; private said = false;
+  constructor(private phys: Physics) {
+    this.group.visible = false; this.group.add(this.room);
+    this.clerk = new Avatar({ top: 0x2c5f8a, legs: 0x2b2b30, shoes: 0x151515, skin: 2 } as any);
+    this.group.add(this.clerk.root);
+  }
+
+  /** world position and yaw of a point in the room's frame (door at the origin, room toward -z) */
+  private world(s: StoreFront, x: number, y: number, z: number, out = new THREE.Vector3()) {
+    const r = Math.atan2(s.fx, s.fz); const c = Math.cos(r), n = Math.sin(r);
+    return out.set(s.x + x * c + z * n, s.y + LIFT + y, s.z - x * n + z * c);
+  }
+  /** walk in: build the room for this store, return where to put the player */
+  enter(s: StoreFront) {
+    this.leave(); this.active = s; this.progress = 0; this.alarmed = false; this.said = false; this.hands = 0; this.calm = 0;
+    this.build(s);
+    const r = Math.atan2(s.fx, s.fz); this.group.position.set(s.x, s.y + LIFT, s.z); this.group.rotation.y = r; this.group.visible = true;
+    return { p: this.world(s, 0, 0.2, -1.4), yaw: Math.atan2(-s.fx, -s.fz) };
+  }
+  /** walk out: remove the room, return the spot on the pavement outside the door */
+  leave() {
+    const s = this.active; this.phys.remove(this.cols); this.group.visible = false;
+    for (const o of [...this.room.children]) { this.room.remove(o); o.traverse((m) => { if ((m as THREE.Mesh).geometry) (m as THREE.Mesh).geometry.dispose(); }); }
+    this.lights.length = 0; this.active = null;
+    return s ? { p: new THREE.Vector3(s.x + s.fx * 0.8, s.y + 0.1, s.z + s.fz * 0.8), yaw: Math.atan2(s.fx, s.fz) } : null;
+  }
+  /** close to the door inside the room */
+  atDoor(p: THREE.Vector3) { const s = this.active; if (!s) return false; this.world(s, 0, 0, -0.6, _v); return Math.hypot(p.x - _v.x, p.z - _v.z) < 1.5 && Math.abs(p.y - _v.y) < 2.5; }
+  clerkPos() { return this.clerk.root.position.clone().applyMatrix4(this.group.matrixWorld); }
+
+  private box(w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material | THREE.Material[], solid = true, cast = true) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y + h / 2, z); m.castShadow = cast; m.receiveShadow = true; this.room.add(m);
+    if (solid && this.active) {
+      const s = this.active; this.world(s, x, y + h / 2, z, _v);
+      this.cols.push(this.phys.world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(_v.x, _v.y, _v.z).setRotation(quatY(Math.atan2(s.fx, s.fz))).setCollisionGroups(groups(G.WORLD, 0xffff)).setFriction(0.6)));
+    }
+    return m;
+  }
+
+  private build(s: StoreFront) {
+    const k = s.kind; const rnd = mulberry(s.id * 7919 + 17);
+    const wall = M(WALL[k] ?? 0xe6e0d2, 0.9); const trim = M(0x2a2a2a, 0.6);
+    const floor = new THREE.MeshStandardMaterial({ map: tileTexture(k === 'bar' ? '#3a2a20' : k === 'food' || k === 'cafe' ? '#7a5a3a' : '#d9d6cf', k === 'bar' ? '#2c2018' : k === 'food' || k === 'cafe' ? '#6c4e32' : '#bcb8b0'), roughness: 0.35, metalness: 0.05 });
+    floor.map!.repeat.set(W / 2, D / 2);
+    // shell: floor, ceiling, walls (solid)
+    this.box(W, 0.2, D, 0, -0.2, -D / 2, floor);
+    this.box(W, 0.2, D, 0, H, -D / 2, M(0xf4f4f2, 0.95), true, true);
+    this.box(0.2, H, D, -W / 2 - 0.1, 0, -D / 2, wall); this.box(0.2, H, D, W / 2 + 0.1, 0, -D / 2, wall); this.box(W, H, 0.2, 0, 0, -D - 0.1, wall);
+    // front wall with the door and shop windows looking out at the street
+    const night = new Date().getHours() < 6 || new Date().getHours() > 19;
+    const glass = new THREE.MeshStandardMaterial({ color: night ? 0x1a2238 : 0xbfd8f0, emissive: night ? 0x0c1220 : 0x9fc4e8, emissiveIntensity: night ? 0.6 : 0.9, roughness: 0.1, metalness: 0.2 });
+    this.box(W / 2 - 1, 0.7, 0.2, -(W / 4 + 0.5), 0, 0.1, trim); this.box(W / 2 - 1, 0.7, 0.2, W / 4 + 0.5, 0, 0.1, trim);
+    this.box(W / 2 - 1, 1.9, 0.08, -(W / 4 + 0.5), 0.7, 0.1, glass, true, false); this.box(W / 2 - 1, 1.9, 0.08, W / 4 + 0.5, 0.7, 0.1, glass, true, false);
+    this.box(W, H - 2.6, 0.2, 0, 2.6, 0.1, wall);
+    this.box(2, 2.6, 0.06, 0, 0, 0.12, glass, true, false); // the door
+    this.box(0.08, 2.6, 0.16, -1, 0, 0.1, trim); this.box(0.08, 2.6, 0.16, 1, 0, 0.1, trim);
+    for (const x of [-W / 4 - 0.5, W / 4 + 0.5]) for (const dx of [-1.25, 0, 1.25]) this.box(0.06, 1.9, 0.12, x + dx * 2, 0.7, 0.1, trim, false, false);
+    // a mat inside the door
+    this.box(1.8, 0.01, 1.2, 0, 0, -0.8, M(0x2a2622, 1), false, false);
+    // ceiling light panels and lights
+    const panel = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: k === 'bar' ? 0xffc98a : 0xfff6e6, emissiveIntensity: k === 'bar' ? 1.2 : 2.2 });
+    for (const x of [-3.5, 0, 3.5]) for (const z of [-2.8, -6.8]) this.box(1.6, 0.05, 0.6, x, H - 0.05, z, panel, false, false);
+    for (const z of [-3, -7]) { const L = new THREE.PointLight(k === 'bar' ? 0xffb070 : 0xfff2dd, k === 'bar' ? 14 : 22, 14, 1.6); L.position.set(0, H - 0.4, z); this.room.add(L); this.lights.push(L); }
+    // counter, register and the clerk on the right near the door
+    const wood = M(k === 'bar' ? 0x4a2c1a : 0x7a5a3c, 0.55); const top = M(k === 'bar' ? 0x23140c : 0x3a3a3a, 0.3, 0.1);
+    this.box(1, 1, 4.2, 3.6, 0, -3.6, wood); this.box(1.15, 0.06, 4.35, 3.6, 1, -3.6, top, false);
+    const reg = this.box(0.42, 0.18, 0.36, 3.5, 1.06, -3.4, M(0x1c1c1e, 0.4, 0.3), false);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.2), new THREE.MeshStandardMaterial({ color: 0x103018, emissive: 0x3fe07a, emissiveIntensity: 0.6 })); scr.position.set(3.3, 1.4, -3.4); scr.rotation.y = -Math.PI / 2; scr.rotation.x = 0; this.room.add(scr); void reg;
+    this.box(0.04, 0.3, 0.04, 3.38, 1.06, -3.4, trim, false, false);
+    this.clerkSpot.set(4.7, 0, -3.5); this.clerkYaw = -Math.PI / 2; this.clerk.root.position.copy(this.clerkSpot); this.clerk.root.rotation.y = this.clerkYaw;
+    this.clerk.dress({ top: [0x2c5f8a, 0x7a2a2a, 0x2f5a3a, 0x444444][s.id % 4], legs: 0x26262c } as any);
+    // shelves behind the clerk: cigarettes and lottery for a shop, bottles for a bar
+    this.box(0.4, 2.2, 5, 5.8, 0, -3.8, wood, true);
+    this.products(5.55, -6.2, -1.4, [0.35, 0.8, 1.25, 1.7], 0.12, 0.18, k === 'bar' ? 'bottle' : 'pack', rnd, true);
+    // a sign over the counter with the store's name
+    const sign = textTexture([s.name], '#151515', '#f4e7c8', 1024, 160, 'bold 72px Georgia, serif');
+    const sm = new THREE.Mesh(new THREE.PlaneGeometry(4, 0.62), new THREE.MeshStandardMaterial({ map: sign, emissiveMap: sign, emissive: 0xffffff, emissiveIntensity: 0.35 })); sm.position.set(0, H - 0.55, -D + 0.02); this.room.add(sm);
+
+    if (k === 'food' || k === 'cafe' || k === 'bar') {
+      // tables and chairs, a menu board
+      const tm = M(0x3a2a1e, 0.5), cm = M(0x1e1e1e, 0.6);
+      for (const [x, z] of [[-4, -3], [-4, -6.5], [-0.8, -3], [-0.8, -6.5]]) {
+        this.box(1.1, 0.05, 1.1, x, 0.74, z, tm, false); this.box(0.12, 0.74, 0.12, x, 0, z, cm, false); this.box(0.7, 0.04, 0.7, x, 0, z, cm, false);
+        this.cols.push(this.phys.world.createCollider(RAPIER.ColliderDesc.cylinder(0.4, 0.55).setTranslation(...this.world(s, x, 0.4, z, _v).toArray() as [number, number, number]).setCollisionGroups(groups(G.WORLD, 0xffff))));
+        for (const a of [0, Math.PI]) { const cx = x + Math.sin(a) * 0.85, cz = z + Math.cos(a) * 0.85; this.box(0.45, 0.05, 0.45, cx, 0.45, cz, cm, false); this.box(0.45, 0.5, 0.05, cx, 0.5, cz + Math.cos(a) * 0.22, cm, false); for (const lx of [-0.18, 0.18]) for (const lz of [-0.18, 0.18]) this.box(0.04, 0.45, 0.04, cx + lx, 0, cz + lz, cm, false, false); }
+      }
+      const menu = textTexture(k === 'bar' ? ['DRAFTS  7', 'WELL DRINKS  9', 'WINGS  13'] : k === 'cafe' ? ['ESPRESSO  3.50', 'LATTE  5.25', 'CROISSANT  4'] : ['SPECIALS', 'SOUP OF THE DAY  6', 'SANDWICH  11'], '#1c1c1c', '#f0f0e8', 768, 420, 'bold 56px Helvetica, Arial, sans-serif');
+      const mm = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.3), new THREE.MeshStandardMaterial({ map: menu, emissiveMap: menu, emissive: 0xffffff, emissiveIntensity: 0.2 })); mm.position.set(-4.2, 2.1, -D + 0.02); this.room.add(mm);
+      if (k === 'cafe') this.box(0.6, 0.45, 0.45, 3.6, 1.03, -5, M(0x9a9a9a, 0.25, 0.8), false);
+      if (k === 'bar') for (let i = 0; i < 5; i++) { const x = 2.8, z = -2 - i * 0.8; this.box(0.4, 0.05, 0.4, x - 0.2, 0.75, z, M(0x8a1c1c, 0.6), false); this.box(0.06, 0.75, 0.06, x - 0.2, 0, z, M(0x888888, 0.3, 0.8), false, false); }
+    } else {
+      // aisles of shelves and a row of fridges along the back wall
+      const shelf = M(0xd8d8d8, 0.5, 0.3);
+      for (const x of [-4.6, -2.2, 0.2]) {
+        this.box(0.9, 1.7, 4.4, x, 0, -5.6, shelf, true);
+        for (const side of [-1, 1]) this.products(x + side * 0.5, -7.6, -3.6, [0.12, 0.55, 0.98, 1.41], 0.22, 0.28, 'box', rnd, side < 0);
+      }
+      const fr = M(0x2a2e33, 0.4, 0.5);
+      const fg = new THREE.MeshStandardMaterial({ color: 0xdfefff, emissive: 0xcfe6ff, emissiveIntensity: 0.55, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35 });
+      this.box(9, 2.3, 0.8, -1.5, 0, -D + 0.4, fr, true);
+      for (let i = 0; i < 6; i++) { const x = -5.5 + i * 1.5 + 0.75; this.box(1.4, 2, 0.04, x, 0.15, -D + 0.82, fg, false, false); this.box(0.04, 0.5, 0.05, x + 0.6, 0.9, -D + 0.86, M(0xcccccc, 0.2, 0.9), false, false); }
+      this.products(-5.8, 2.8, -D + 0.55, [0.25, 0.75, 1.25, 1.75], 0.12, 0.2, 'bottle', rnd, false, true);
+    }
+  }
+
+  /** rows of products on shelves: little boxes, packs or bottles in shop colours (instanced) */
+  private products(x0: number, a: number, b: number, levels: number[], w: number, h: number, kind: 'box' | 'pack' | 'bottle', rnd: () => number, faceLeft: boolean, alongX = false) {
+    const geo = kind === 'bottle' ? new THREE.CylinderGeometry(w * 0.32, w * 0.36, h, 10).translate(0, h / 2, 0) : new THREE.BoxGeometry(alongX ? w : 0.18, h, alongX ? 0.18 : w).translate(0, h / 2, 0);
+    const mat = new THREE.MeshStandardMaterial({ roughness: kind === 'bottle' ? 0.15 : 0.6, metalness: kind === 'bottle' ? 0.1 : 0 });
+    const L = Math.abs(b - a); const per = Math.floor(L / (w * 1.15)); const n = per * levels.length;
+    const im = new THREE.InstancedMesh(geo, mat, n); const m4 = new THREE.Matrix4(); const col = new THREE.Color();
+    const pal = kind === 'bottle' ? [0x3a7a2a, 0x8a5a1a, 0xc8d8e0, 0xb02020, 0x2050a0, 0xe0c040] : [0xd03030, 0xf0c020, 0x2a6ad0, 0x30a050, 0xf08030, 0xffffff, 0x8040a0, 0x202020];
+    let i = 0;
+    for (const y of levels) for (let j = 0; j < per; j++) {
+      const t = Math.min(a, b) + (j + 0.5) * (L / per); const s = 0.85 + rnd() * 0.3; if (rnd() < 0.06) { m4.makeScale(0, 0, 0); im.setMatrixAt(i++, m4); continue; }
+      m4.makeScale(1, s, 1); if (alongX) m4.setPosition(t, y, b); else m4.setPosition(x0, y, t); im.setMatrixAt(i++, m4);
+      col.setHex(pal[Math.floor(rnd() * pal.length)]); im.setColorAt(i - 1, col);
+    }
+    void faceLeft; im.castShadow = false; im.receiveShadow = true; this.room.add(im);
+  }
+
+  /** the clerk: raises their hands while a gun is pointed at them */
+  update(dt: number, threatened: boolean) {
+    if (!this.active) return;
+    if (threatened) { this.calm = 0; this.hands = Math.min(1, this.hands + dt * 4); } else { this.calm += dt; if (this.calm > 6) this.hands = Math.max(0, this.hands - dt); }
+    this.clerk.animate(dt, 0, { grounded: true, aiming: false, pitch: 0 });
+    if (this.hands > 0) {
+      const h = this.hands; const A = this.clerk;
+      A.armL.rotation.x += (-2.7 - A.armL.rotation.x) * h; A.armR.rotation.x += (-2.7 - A.armR.rotation.x) * h;
+      A.armL.rotation.z += (0.35 - A.armL.rotation.z) * h; A.armR.rotation.z += (-0.35 - A.armR.rotation.z) * h;
+      A.foreL.rotation.x += (-0.5 - A.foreL.rotation.x) * h; A.foreR.rotation.x += (-0.5 - A.foreR.rotation.x) * h;
+      A.head.rotation.x += (0.15 - A.head.rotation.x) * h;
+    }
+  }
+}
+
+function mulberry(a: number) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }

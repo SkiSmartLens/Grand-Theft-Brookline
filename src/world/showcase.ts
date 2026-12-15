@@ -33,6 +33,8 @@ const STYLE: Record<string, [string, string, string]> = {
   hotel: ['#1b1b2a', '#e9dcc0', 'bold 56px Georgia, serif'],
 };
 
+const OPEN = new Set(['food', 'cafe', 'bar', 'market', 'pharmacy', 'shop', 'bank']);
+
 export class Showcase {
   group = new THREE.Group();
   private pending: ShowPlace[] = [];
@@ -42,6 +44,8 @@ export class Showcase {
   private lights: THREE.PointLight[] = [];
   private furnished = false; private nextTry = 0; private tries = 0;
   private colliders: RAPIER.Collider[] = [];
+  /** doors of businesses you can walk into (and banks, for their cash machines), filled in as signs go up */
+  fronts: { id: number; name: string; kind: string; x: number; y: number; z: number; fx: number; fz: number; robbedAt: number }[] = [];
 
   constructor(public data: ShowcaseData, private host: ShowcaseHost) {
     this.group.name = 'coolidge corner showcase';
@@ -107,6 +111,7 @@ export class Showcase {
       const arm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 1.2), FRAME); arm.position.set(ex + fx * 0.6, gy + 3.6, ez + fz * 0.6); arm.rotation.y = Math.atan2(fx, fz); this.group.add(arm);
     }
     this.placed.push({ x: cx, z: cz, tx, tz, w });
+    if (OPEN.has(p.k)) this.fronts.push({ id: this.fronts.length + 1, name: p.n, kind: p.k, x: cx + fx * 1.3, y: gy, z: cz + fz * 1.3, fx, fz, robbedAt: -1e9 });
     return 'ok';
   }
 

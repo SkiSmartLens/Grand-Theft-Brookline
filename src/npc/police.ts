@@ -9,7 +9,7 @@ import type { Peds } from './peds';
 import type { Roads } from './roads';
 import type { Vehicle } from '../vehicles/vehicle';
 
-export type Crime = 'hurt' | 'kill' | 'hurtCop' | 'killCop' | 'gunfire' | 'jack' | 'shootCop' | 'ramCop';
+export type Crime = 'hurt' | 'kill' | 'hurtCop' | 'killCop' | 'gunfire' | 'jack' | 'shootCop' | 'ramCop' | 'rob' | 'robSeen';
 
 export interface PoliceHost {
   phys: Physics; traffic: Traffic; peds: Peds; roads: Roads;
@@ -23,7 +23,7 @@ export interface PoliceHost {
 const HEAT: Record<Crime, [number, number]> = {
   // [added heat, at least this many stars]
   hurt: [0.6, 1], kill: [1, 1], gunfire: [0.5, 1], jack: [0.8, 1],
-  hurtCop: [1.4, 2], shootCop: [1.2, 2], ramCop: [0.9, 1], killCop: [2, 3],
+  hurtCop: [1.4, 2], shootCop: [1.2, 2], ramCop: [0.9, 1], killCop: [2, 3], rob: [1.5, 1], robSeen: [1, 1],
 };
 const CRUISERS = [0, 1, 2, 3, 4, 6];
 const _a = new THREE.Vector3(), _b = new THREE.Vector3();
@@ -42,6 +42,8 @@ export class Police {
     if (this.copSees(at, c === 'gunfire' ? 60 : 80)) this.raise(c);
     else if (c !== 'gunfire' && this.witness(at)) this.reports.push({ t: 4 + Math.random() * 3, crime: c });
   }
+  /** a crime the police know about straight away (a silent alarm) */
+  report(c: Crime) { if (!this.H.player().dead) this.raise(c); }
   private raise(c: Crime) {
     const [add, min] = HEAT[c]; const was = this.level;
     this.heat = Math.min(5.99, Math.max(this.heat + add, min)); this.level = Math.min(5, Math.floor(this.heat));
