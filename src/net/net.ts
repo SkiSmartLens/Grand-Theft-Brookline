@@ -1,70 +1,365 @@
-// Multiplayer client. Connects to the game server over WebSocket, sends our state at 20 Hz and
-// keeps a short snapshot buffer of everyone else for smooth interpolation. With no server the
-// game runs offline.
-import { PROTOCOL, TICK_HZ, C2S, S2C, NetPlayer, NetVehicle } from '../../shared/protocol';
-import type { Profile } from '../../shared/catalog';
+// Casual online multiplayer over Lovable Cloud Realtime. Each browser owns its local player and
+// vehicle, broadcasts small state snapshots, and interpolates everyone else. Presence owns the
+// roster so departing players disappear. No account or separately hosted WebSocket server is needed.
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { supabase } from '@/integrations/supabase/client';
+import { PROTOCOL, C2S, S2C, NetPlayer, NetVehicle, PlayerLook } from '../../shared/protocol';
+import { applyPurchase, newProfile, WEAPONS, type Profile } from '../../shared/catalog';
+import { lookFromEquip } from '../../shared/look';
+import { cleanChatText, cleanPlayerName, finiteVec, MAX_ROOM_PLAYERS, netTickSeconds, normalizeRoom, roomTopic } from '../../shared/cloudNet';
 
 export interface Snap { tick: number; at: number; players: Map<string, NetPlayer>; vehicles: Map<string, NetVehicle> }
+type StateInput = Omit<Extract<C2S, { t: 'state' }>, 't' | 'seq'>;
+type PresenceMeta = { name: string; look?: PlayerLook };
+type StatePacket = { v: number; from: string; seq: number; player: NetPlayer; vehicle?: NetVehicle };
 
-export function serverUrl() {
-  const q = new URLSearchParams(location.search).get('server');
-  if (q) return q;
-  const env = (import.meta as any).env?.VITE_GTB_SERVER as string | undefined;
-  if (env) return env;
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.hostname || 'localhost'}:8787`;
+function makePlayerId(): string {
+  try {
+    const old = sessionStorage.getItem('gtb.playerId');
+    if (old) return old;
+    const id = crypto.randomUUID();
+    sessionStorage.setItem('gtb.playerId', id);
+    return id;
+  } catch {
+    return globalThis.crypto?.randomUUID?.() ?? 'player-' + Math.random().toString(36).slice(2);
+  }
 }
 
+export const playerId = makePlayerId();
+const round = (n: number, places = 2) => +n.toFixed(places);
+const vec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
+
 export class Net {
-  ws: WebSocket | null = null; online = false; you = ''; room = ''; isPrivate = false; rtt = 0; private seq = 0; private reqN = 0;
-  snaps: Snap[] = []; private offset = 0; private pending = new Map<number, (r: { ok: boolean; reason?: string }) => void>();
-  onProfile?: (p: Profile) => void; onMsg?: (m: S2C) => void; onStatus?: (s: string) => void;
-  private token = localStorage.getItem('gtb.token') || ''; private sendT = 0; private retry = 0; private want: { room?: string; priv?: boolean } = {};
-  constructor(public name: string) {}
+  online = false;
+  you = playerId;
+  room = '';
+  isPrivate = false;
+  rtt = 0;
+  snaps: Snap[] = [];
+  onProfile?: (p: Profile) => void;
+  onMsg?: (m: S2C) => void;
+  onStatus?: (s: string) => void;
 
-  connect(room?: string, priv?: boolean) {
+  private channel: RealtimeChannel | null = null;
+  private profile: Profile = newProfile(playerId, 'Player');
+  private look: PlayerLook = {};
+  private current: StateInput | null = null;
+  private players = new Map<string, NetPlayer>();
+  private vehicles = new Map<string, NetVehicle>();
+  private pending = new Map<string, StatePacket>();
+  private roster = new Set<string>([playerId]);
+  private sequences = new Map<string, number>();
+  private seq = 0;
+  private tickN = 0;
+  private sendT = 0;
+  private lastWire = '';
+  private lastSentAt = 0;
+  private presenceWire = '';
+  private retries = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private generation = 0;
+  private want: { room?: string; priv?: boolean } = {};
+  private dead = false;
+
+  constructor(public name: string) {
+    this.name = cleanPlayerName(name);
+    addEventListener('pagehide', () => this.dispose(), { once: true });
+  }
+
+  setProfile(profile: Profile) {
+    this.profile = profile;
+    this.name = cleanPlayerName(profile.name || this.name);
+    this.look = lookFromEquip(profile.equip);
+    this.syncPresence();
+  }
+
+  connect(room?: string, priv = false) {
+    const generation = ++this.generation;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.want = { room, priv };
-    try { this.ws?.close(); } catch { /* */ }
-    const url = serverUrl(); this.onStatus?.('Connecting to ' + url.replace(/^wss?:\/\//, '') + '…');
-    let ws: WebSocket; try { ws = new WebSocket(url); } catch { this.onStatus?.('Offline'); return; }
-    this.ws = ws;
-    const timeout = setTimeout(() => { if (!this.online) { ws.close(); } }, 4000);
-    ws.onopen = () => { this.send({ t: 'hello', v: PROTOCOL, token: this.token || undefined, name: this.name, room, private: priv }); };
-    ws.onmessage = (e) => this.handle(JSON.parse(e.data) as S2C);
-    ws.onclose = () => { clearTimeout(timeout); const was = this.online; this.online = false; this.onStatus?.(was ? 'Disconnected, playing offline' : 'Offline (no server found)'); if (was && this.retry++ < 5) setTimeout(() => this.connect(this.want.room, this.want.priv), 3000); };
-    ws.onerror = () => { /* close follows */ };
-  }
-  send(m: C2S) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m)); }
+    const destination = normalizeRoom(room, priv);
+    this.online = false;
+    this.room = destination.code;
+    this.isPrivate = destination.priv;
+    this.players.clear(); this.vehicles.clear(); this.pending.clear(); this.sequences.clear(); this.snaps = [];
+    this.roster = new Set([this.you]);
+    this.lastWire = ''; this.lastSentAt = 0; this.sendT = 1;
+    const old = this.channel;
+    this.channel = null;
+    if (old) void supabase.removeChannel(old);
 
-  private handle(m: S2C) {
-    switch (m.t) {
-      case 'welcome': this.online = true; this.retry = 0; this.you = m.you; this.room = m.room; this.isPrivate = m.private; this.token = m.token; localStorage.setItem('gtb.token', m.token);
-        this.onStatus?.(`Online · ${m.private ? 'private session ' + m.room : 'public session'}`); this.onProfile?.(m.profile); break;
-      case 'snap': {
-        const now = performance.now(); this.offset = this.offset ? this.offset * 0.95 + (now - m.ts) * 0.05 : now - m.ts;
-        this.snaps.push({ tick: m.tick, at: m.ts + this.offset, players: new Map(m.players.map((p) => [p.id, p])), vehicles: new Map(m.vehicles.map((v) => [v.id, v])) });
-        if (this.snaps.length > 30) this.snaps.shift(); break;
-      }
-      case 'profile': this.onProfile?.(m.profile); if (m.req !== undefined) { this.pending.get(m.req)?.({ ok: !!m.ok, reason: m.reason }); this.pending.delete(m.req); } break;
-      case 'pong': this.rtt = performance.now() - m.ts; break;
+    this.onStatus?.(destination.priv ? `Joining room ${destination.code}…` : 'Joining the public city…');
+    const channel = supabase.channel(roomTopic(destination.code, destination.priv), {
+      config: { broadcast: { self: false }, presence: { key: this.you } },
+    });
+    this.channel = channel;
+
+    channel
+      .on('broadcast', { event: 'state' }, ({ payload }) => this.receiveState(payload as StatePacket))
+      .on('broadcast', { event: 'chat' }, ({ payload }) => {
+        if (!payload || typeof payload !== 'object') return;
+        const p = payload as { from?: string; name?: string; text?: string };
+        if (!p.from || !this.roster.has(p.from)) return;
+        const text = cleanChatText(p.text);
+        if (text) this.onMsg?.({ t: 'chat', from: cleanPlayerName(p.name), text });
+      })
+      .on('broadcast', { event: 'shot' }, ({ payload }) => this.receiveShot(payload))
+      .on('broadcast', { event: 'boom' }, ({ payload }) => {
+        if (!payload || typeof payload !== 'object') return;
+        const p = payload as Extract<S2C, { t: 'boom' }>;
+        if (p.by === this.you || !this.roster.has(p.by) || !finiteVec(p.at, 3)) return;
+        this.onMsg?.({ t: 'boom', by: p.by, at: p.at as [number, number, number], w: String(p.w ?? '').slice(0, 12) });
+      })
+      .on('broadcast', { event: 'demolish' }, ({ payload }) => {
+        if (!payload || typeof payload !== 'object') return;
+        const p = payload as Extract<S2C, { t: 'demolish' }>;
+        if (!this.roster.has(p.by) || !Array.isArray(p.ids)) return;
+        const ids = p.ids.filter((id) => typeof id === 'string' && /^\d+_\d+:\d+$/.test(id)).slice(0, 500);
+        if (ids.length) this.onMsg?.({ t: 'demolish', by: p.by, ids, d: finiteVec(p.d, 3) ? p.d as [number, number, number] : undefined });
+      })
+      .on('broadcast', { event: 'died' }, ({ payload }) => {
+        if (!payload || typeof payload !== 'object') return;
+        const p = payload as Extract<S2C, { t: 'died' }>;
+        if (p.by && !this.roster.has(p.by)) return;
+        if (typeof p.who === 'string' && this.roster.has(p.who)) this.onMsg?.({ t: 'died', who: p.who, by: p.by, w: p.w });
+      })
+      .on('presence', { event: 'sync' }, () => this.syncRoster())
+      .subscribe(async (status) => {
+        if (generation !== this.generation || channel !== this.channel) return;
+        console.log('[net] channel:', status, destination.code);
+        if (status === 'SUBSCRIBED') {
+          const others = Object.keys(channel.presenceState<PresenceMeta>()).filter((id) => id !== this.you);
+          if (others.length >= MAX_ROOM_PLAYERS) {
+            this.onStatus?.('This city is full (8 players). Try a private room.');
+            this.onMsg?.({ t: 'error', text: 'That session is full. Create or join a private room.' });
+            this.generation++;
+            this.channel = null;
+            await supabase.removeChannel(channel);
+            return;
+          }
+          const tracked = await channel.track({ name: this.name, look: this.look });
+          if (tracked !== 'ok' || generation !== this.generation) return;
+          this.online = true;
+          this.retries = 0;
+          this.presenceWire = JSON.stringify({ name: this.name, look: this.look });
+          this.syncRoster();
+          this.onMsg?.({ t: 'welcome', v: PROTOCOL, you: this.you, token: '', room: destination.code, private: destination.priv, profile: this.profile, tick: 0 });
+          return;
+        }
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          this.online = false;
+          this.onStatus?.('Connection lost — retrying…');
+          this.scheduleReconnect();
+        }
+      });
+  }
+
+  private scheduleReconnect() {
+    if (this.retryTimer || this.retries >= 5) {
+      if (this.retries >= 5) this.onStatus?.('Offline — choose Join public city to retry');
+      return;
     }
-    this.onMsg?.(m);
+    this.retries++;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.connect(this.want.room, this.want.priv);
+    }, 3000);
   }
 
-  buy(item: string) { return new Promise<{ ok: boolean; reason?: string }>((res) => { const req = ++this.reqN; this.pending.set(req, res); this.send({ t: 'buy', item, req }); setTimeout(() => { if (this.pending.has(req)) { this.pending.delete(req); res({ ok: false, reason: 'Server did not answer' }); } }, 5000); }); }
-
-  /** throttled state upload */
-  tick(dt: number, s: Omit<Extract<C2S, { t: 'state' }>, 't' | 'seq'>) {
-    if (!this.online) return; this.sendT += dt; if (this.sendT < 1 / TICK_HZ) return; this.sendT = 0;
-    this.send({ t: 'state', seq: ++this.seq, ...s });
-    if (this.seq % 40 === 0) this.send({ t: 'ping', ts: performance.now() });
+  dispose() {
+    this.generation++;
+    this.online = false;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    const old = this.channel;
+    this.channel = null;
+    if (old) void supabase.removeChannel(old);
   }
 
-  /** interpolated view of the world ~100 ms in the past */
+  private syncPresence() {
+    if (!this.online || !this.channel) return;
+    const wire = JSON.stringify({ name: this.name, look: this.look });
+    if (wire === this.presenceWire) return;
+    this.presenceWire = wire;
+    void this.channel.track({ name: this.name, look: this.look });
+  }
+
+  private syncRoster() {
+    const channel = this.channel;
+    if (!channel) return;
+    const state = channel.presenceState<PresenceMeta>();
+    const previous = this.roster;
+    const next = new Set(Object.keys(state));
+    next.add(this.you);
+    this.roster = next;
+    for (const id of next) {
+      if (id === this.you || previous.has(id)) continue;
+      const name = cleanPlayerName(state[id]?.[0]?.name);
+      this.onMsg?.({ t: 'event', text: `${name} joined.` });
+      const early = this.pending.get(id);
+      if (early) { this.pending.delete(id); this.applyState(early); }
+    }
+    for (const id of previous) {
+      if (id === this.you || next.has(id)) continue;
+      this.onMsg?.({ t: 'event', text: `${this.players.get(id)?.n ?? 'A player'} left.` });
+      this.players.delete(id); this.pending.delete(id); this.sequences.delete(id);
+      for (const [key, vehicle] of this.vehicles) if (vehicle.owner === id) this.vehicles.delete(key);
+    }
+    this.pushSnap();
+    const count = next.size;
+    this.onStatus?.(`Online · ${this.isPrivate ? 'Room ' + this.room : 'Public city'} · ${count}/${MAX_ROOM_PLAYERS} player${count === 1 ? '' : 's'}`);
+  }
+
+  private broadcast(event: string, payload: Record<string, unknown>) {
+    if (!this.online || !this.channel || document.hidden) return;
+    void this.channel.send({ type: 'broadcast', event, payload }).catch(() => {
+      this.online = false;
+      this.onStatus?.('Connection lost — retrying…');
+      this.scheduleReconnect();
+    });
+  }
+
+  send(m: C2S) {
+    if (!this.online) return;
+    switch (m.t) {
+      case 'chat': {
+        const text = cleanChatText(m.text);
+        if (!text) return;
+        this.onMsg?.({ t: 'chat', from: this.name, text });
+        this.broadcast('chat', { from: this.you, name: this.name, text });
+        return;
+      }
+      case 'shot': this.broadcast('shot', { ...m, by: this.you }); return;
+      case 'boom': this.broadcast('boom', { ...m, by: this.you }); return;
+      case 'demolish': this.broadcast('demolish', { t: 'demolish', by: this.you, ids: [m.id], d: m.d }); return;
+      case 'respawn':
+        this.dead = false;
+        if (this.current) this.current = { ...this.current, hp: 100, ar: 0 };
+        this.lastWire = '';
+        return;
+      case 'exitVeh': this.lastWire = ''; return;
+      default: return; // purchases, equipment and earnings stay in the local profile store
+    }
+  }
+
+  private receiveShot(payload: unknown) {
+    if (!payload || typeof payload !== 'object') return;
+    const p = payload as Extract<C2S, { t: 'shot' }> & { by?: string };
+    const by = String(p.by ?? '');
+    if (!by || by === this.you || !this.roster.has(by) || !finiteVec(p.o, 3) || !finiteVec(p.d, 3)) return;
+    const def = WEAPONS[p.w];
+    if (!def) return;
+    const shot: S2C = { t: 'shot', by, w: p.w, o: p.o, d: p.d };
+    this.onMsg?.(shot);
+    if (p.hit !== this.you || this.dead || def.projectile) return;
+    const pellets = Math.max(1, Math.min(def.pellets, Math.floor(Number(p.n) || 1)));
+    let damage = def.dmg * pellets;
+    let hp = Math.max(0, Math.min(100, this.current?.hp ?? 100));
+    let ar = Math.max(0, Math.min(100, this.current?.ar ?? 0));
+    const absorbed = Math.min(ar, damage * 0.7);
+    ar -= absorbed; damage -= absorbed; hp = Math.max(0, hp - damage);
+    if (this.current) this.current = { ...this.current, hp, ar };
+    this.lastWire = '';
+    this.onMsg?.({ t: 'hit', by, dmg: Math.round(damage), hp, ar, w: p.w });
+    if (hp <= 0) {
+      this.dead = true;
+      const died: S2C = { t: 'died', who: this.you, by, w: p.w };
+      this.onMsg?.(died);
+      this.broadcast('died', died);
+    }
+  }
+
+  private receiveState(packet: StatePacket) {
+    if (!packet || packet.v !== PROTOCOL || typeof packet.from !== 'string' || packet.from === this.you || !Number.isFinite(packet.seq)) return;
+    const p = packet.player;
+    if (!p || !finiteVec(p.p, 3) || !Number.isFinite(p.r) || (p.v !== undefined && !finiteVec(p.v, 3))) return;
+    if (packet.vehicle && (!finiteVec(packet.vehicle.p, 3) || !finiteVec(packet.vehicle.q, 4))) return;
+    if (!this.roster.has(packet.from)) { this.pending.set(packet.from, packet); return; }
+    this.applyState(packet);
+  }
+
+  private applyState(packet: StatePacket) {
+    if ((this.sequences.get(packet.from) ?? -1) >= packet.seq) return;
+    this.sequences.set(packet.from, packet.seq);
+    const p = packet.player;
+    const player: NetPlayer = {
+      ...p,
+      id: packet.from,
+      n: cleanPlayerName(p.n),
+      p: [...p.p] as [number, number, number],
+      v: p.v ? [...p.v] as [number, number, number] : [0, 0, 0],
+      hp: Math.max(0, Math.min(100, Number(p.hp) || 0)),
+      ar: Math.max(0, Math.min(100, Number(p.ar) || 0)),
+      look: p.look && typeof p.look === 'object' ? p.look : {},
+    };
+    this.players.set(packet.from, player);
+    const nextVehicleId = packet.vehicle ? packet.from + '/' + String(packet.vehicle.id).split('/').pop()!.slice(0, 60) : undefined;
+    for (const [key, vehicle] of this.vehicles) if (vehicle.owner === packet.from && vehicle.id !== nextVehicleId) this.vehicles.delete(key);
+    if (packet.vehicle) {
+      const v = packet.vehicle;
+      const id = packet.from + '/' + String(v.id).split('/').pop()!.slice(0, 60);
+      this.vehicles.set(id, {
+        ...v, id, model: String(v.model).slice(0, 20), owner: packet.from, drv: player.m === 1 ? packet.from : undefined,
+        hp: Math.max(0, Math.min(100, Number(v.hp) || 0)), paint: Number(v.paint) >>> 0,
+      });
+    }
+    this.pushSnap();
+  }
+
+  private pushSnap() {
+    this.snaps.push({ tick: ++this.tickN, at: performance.now(), players: new Map(this.players), vehicles: new Map(this.vehicles) });
+    if (this.snaps.length > 30) this.snaps.shift();
+  }
+
+  /** Quantized state upload, on change plus a one-second keepalive for late joiners. */
+  tick(dt: number, state: StateInput) {
+    this.current = state;
+    if (!this.online || document.hidden) return;
+    this.syncPresence();
+    this.sendT += dt;
+    const interval = netTickSeconds(this.roster.size);
+    if (this.sendT < interval) return;
+    this.sendT = 0;
+
+    const player: NetPlayer = {
+      id: this.you, n: cleanPlayerName(this.name), p: vec3(state.p), r: round(state.r, 3), v: vec3(state.v), m: state.m === 1 ? 1 : 0,
+      veh: state.veh ? this.you + '/' + state.veh : undefined,
+      hp: Math.max(0, Math.min(100, Math.round(state.hp ?? 100))), ar: Math.max(0, Math.min(100, Math.round(state.ar ?? 0))),
+      w: state.w, look: this.look, a: state.a ?? 0,
+    };
+    let vehicle: NetVehicle | undefined;
+    if (state.m === 1 && state.veh && state.vq && state.vm) {
+      vehicle = {
+        id: this.you + '/' + state.veh, model: state.vm.slice(0, 20), paint: (state.vc ?? 0x888888) >>> 0,
+        p: vec3(state.p), q: [round(state.vq[0], 4), round(state.vq[1], 4), round(state.vq[2], 4), round(state.vq[3], 4)],
+        v: vec3(state.v), d: -1, drv: this.you, hp: 100, owner: this.you,
+      };
+    }
+    const wire = JSON.stringify({ player, vehicle });
+    const now = performance.now();
+    if (wire === this.lastWire && now - this.lastSentAt < 1000) return;
+    this.lastWire = wire; this.lastSentAt = now;
+    this.broadcast('state', { v: PROTOCOL, from: this.you, seq: ++this.seq, player, vehicle });
+  }
+
+  /** Interpolated remote view about 110 ms in the past; never extrapolates beyond a packet. */
   sample(): { a: Snap; b: Snap; k: number } | null {
     if (this.snaps.length < 2) return this.snaps.length ? { a: this.snaps[0], b: this.snaps[0], k: 0 } : null;
     const t = performance.now() - 110;
-    for (let i = this.snaps.length - 1; i > 0; i--) { const a = this.snaps[i - 1], b = this.snaps[i]; if (a.at <= t) return { a, b, k: Math.min(1.5, (t - a.at) / Math.max(1, b.at - a.at)) }; }
+    for (let i = this.snaps.length - 1; i > 0; i--) {
+      const a = this.snaps[i - 1], b = this.snaps[i];
+      if (a.at <= t) return { a, b, k: Math.min(1, Math.max(0, (t - a.at) / Math.max(1, b.at - a.at))) };
+    }
     return { a: this.snaps[0], b: this.snaps[0], k: 0 };
+  }
+
+  /** Kept for the shop's existing async interface; Cloud play uses the same local purchase rules. */
+  async buy(item: string) {
+    const result = applyPurchase(this.profile, item);
+    if (!result.ok) return { ok: false, reason: result.reason };
+    this.setProfile(result.profile);
+    this.onProfile?.(result.profile);
+    return { ok: true };
   }
 }

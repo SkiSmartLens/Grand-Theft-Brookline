@@ -34,7 +34,8 @@ import type { NetPlayer, NetVehicle, S2C, PlayerLook } from '../shared/protocol'
 import { ProfileStore } from './shop/profile';
 import { Shop } from './shop/shop';
 import { Hud, Blip } from './ui/hud';
-import { Net } from './net/net';
+import { Net, playerId } from './net/net';
+import { spawnOffset } from '../shared/cloudNet';
 import { Peds } from './npc/peds';
 import { Cred } from './npc/cred';
 import { Roads } from './npc/roads';
@@ -142,6 +143,7 @@ export class Game {
     // start exactly where Ivaan's version starts: on the Beacon Street sidewalk west of Coolidge
     // Corner, facing along the street (same spot and heading as /classic)
     this.home.copy(START); this.homeYaw = START_YAW;
+    const spawn = spawnOffset(playerId); this.home.x += spawn.x; this.home.z += spawn.z;
     if (!this.streetNames.length) this.indexStreets();
 
     // the most detailed part of the map: 300 m around the start
@@ -410,9 +412,10 @@ export class Game {
   private setupNet(name: string) {
     const n = (this.net = new Net(name));
     n.onStatus = (s) => this.hud.net(s);
-    n.onProfile = (p) => { this.store.online = true; this.store.set(p); };
-    this.store.remoteBuy = (id) => n.buy(id);
-    this.store.remoteEquip = (slot, item) => n.send({ t: 'equip', slot, item });
+    n.setProfile(this.store.profile);
+    this.store.on((p) => n.setProfile(p));
+    // Casual Cloud play keeps each player's purchases and progress on their own device.
+    this.store.online = false; this.store.remoteBuy = null; this.store.remoteEquip = null;
     n.onMsg = (m) => this.onNet(m);
     const q = new URLSearchParams(location.search);
     if (q.get('offline') === null) n.connect(q.get('room')?.toUpperCase() || undefined, !!q.get('room'));

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 // Ivaan's original game is served untouched from public/classic.
 export default defineConfig({
   base: './',
+  resolve: { alias: { '@': resolve(__dirname, 'src') } },
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 4000,
