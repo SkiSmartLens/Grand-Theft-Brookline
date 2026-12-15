@@ -8,7 +8,17 @@ The game draws its ground, brick, siding and roofs in code. Real photo textures 
 3. Reload. A slot with no image keeps the drawn look.
 
 Use seamless (tiling) images with a licence that allows use in a game, for example CC0 texture sites, and add a credit line below.
-Sites such as Poly Haven and ambientCG could not be reached from the machine that built this version, so none are included yet.
 
 ## Credits
-(none yet)
+All textures below are CC0 (public domain). Credit is given anyway. Images were resized to 1024 px and saved as WebP;
+the siding was turned grey so the game's paint colours tint it.
+
+| Slot | Source |
+|---|---|
+| grass | "Grass 004" by ambientCG (ambientcg.com/a/Grass004), CC0 |
+| asphalt | "Asphalt 02" by Poly Haven (polyhaven.com/a/asphalt_02), CC0 |
+| concrete | "Concrete Pavement" by Poly Haven (polyhaven.com/a/concrete_pavement), CC0 |
+| brick | "Red Brick 03" by Poly Haven (polyhaven.com/a/red_brick_03), CC0 |
+| siding | "Wood Siding 009" by ambientCG (ambientcg.com/a/WoodSiding009), CC0 |
+| shingles | "Grey Roof 01" by Poly Haven (polyhaven.com/a/grey_roof_01), CC0 |
+| wood | "Brown Planks 03" by Poly Haven (polyhaven.com/a/brown_planks_03), CC0 |
