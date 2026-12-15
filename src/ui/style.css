@@ -88,6 +88,11 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius:
 .menu-panel input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; }
 .menu-net { font-size: 13.5px; color: var(--dim); margin: 0 0 8px; }
 .menu-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.menu-players { margin: 10px 0 4px; display: flex; flex-direction: column; gap: 6px; }
+.mp-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: rgba(255,255,255,0.06); }
+.mp-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34%; }
+.mp-where { flex: 1; font-size: 12.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-row button { flex: none; }
 .menu-panel button, .shop-panel button { font: inherit; font-size: 13.5px; color: var(--ink); background: #232a33; border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; cursor: pointer; transition: background .12s, border-color .12s; }
 .menu-panel button:hover, .shop-panel button:hover { background: #2c3540; border-color: rgba(255,255,255,.22); }
 .menu-panel button.primary { background: var(--gold); color: #17130a; font-weight: 700; border-color: transparent; }
@@ -135,6 +140,9 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius:
 .shop-panel .sd-act button { padding: 12px; font-weight: 700; font-size: 14.5px; }
 .shop-panel .sd-act .buy { background: #2f8a4c; border-color: transparent; }
 .shop-panel .sd-act .buy:hover { background: #379b57; }
+.shop-panel .sd-act .heal { background: #c0392b; border-color: transparent; }
+.shop-panel .sd-act .heal:hover { background: #d64536; }
+.shop-panel .sd-act .heal ~ .buy { background: transparent; border-color: rgba(255,255,255,0.18); }
 .shop-panel .sd-act button:disabled { opacity: .5; cursor: not-allowed; }
 #shop-msg { padding: 10px 20px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
 @media (max-width: 760px) { .shop-body { grid-template-columns: 1fr; } #shop-detail { border-left: 0; border-top: 1px solid var(--line); max-height: 40%; } }

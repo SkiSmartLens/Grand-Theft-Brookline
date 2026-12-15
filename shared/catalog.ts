@@ -2,7 +2,7 @@
 // The server is the authority on prices, money and ownership; the client shows this list.
 
 export type Category =
-  | 'weapons' | 'ammo' | 'vehicles' | 'upgrades' | 'paint' | 'clothing' | 'cosmetics' | 'progression';
+  | 'weapons' | 'health' | 'ammo' | 'vehicles' | 'upgrades' | 'paint' | 'clothing' | 'cosmetics' | 'progression';
 
 export interface Item {
   id: string;
@@ -20,6 +20,7 @@ export interface Item {
 
 export const CATEGORIES: { id: Category; label: string }[] = [
   { id: 'weapons', label: 'Weapons' },
+  { id: 'health', label: 'Health' },
   { id: 'ammo', label: 'Ammo' },
   { id: 'vehicles', label: 'Vehicles' },
   { id: 'upgrades', label: 'Vehicle upgrades' },
@@ -72,8 +73,9 @@ export const ITEMS: Item[] = [
   { id: 'ammo_sniper', name: '.308 rounds x10', cat: 'ammo', price: 260, stack: 10, desc: 'Sniper rifle.' },
   { id: 'ammo_grenade', name: '40 mm grenades x6', cat: 'ammo', price: 800, stack: 6, desc: 'Grenade launcher.' },
   { id: 'ammo_rocket', name: 'Rockets x3', cat: 'ammo', price: 900, stack: 3, desc: 'RPG launcher.' },
-  { id: 'armor', name: 'Body armor', cat: 'ammo', price: 500, stack: 1, desc: 'Refills armor to 100.' },
-  { id: 'medkit', name: 'First aid kit', cat: 'ammo', price: 250, stack: 1, desc: 'Refills health to 100.' },
+  { id: 'bandage', name: 'Bandages', cat: 'health', price: 80, stack: 1, desc: 'Patches you up: +35 health. Press K to use one you carry.' },
+  { id: 'medkit', name: 'First aid kit', cat: 'health', price: 250, stack: 1, desc: 'Refills health to 100. Press K to use one you carry.' },
+  { id: 'armor', name: 'Body armor', cat: 'health', price: 500, stack: 1, desc: 'Refills armor to 100.' },
   // ------------------------------------------------------------ vehicles (spawn your own anywhere with V)
   { id: 'v_hatch', name: 'Civic-style hatchback', cat: 'vehicles', price: 6000, desc: 'Cheap, nimble, parks anywhere in Coolidge Corner.', data: { model: 'hatch' } },
   { id: 'v_sedan', name: 'Family sedan', cat: 'vehicles', price: 11000, desc: 'The Brookline default.', data: { model: 'sedan' } },

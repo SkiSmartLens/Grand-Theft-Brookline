@@ -85,6 +85,7 @@ export class Game {
   audio = new Audio(); store!: ProfileStore; shop!: Shop; hud!: Hud; net!: Net;
   homes: HomeModel[] = []; showcase: Showcase | null = null; regions = new Map<string, Region>();
   car: Vehicle | null = null; vehicles = new Map<string, Vehicle>(); wrecks: Wreck[] = []; delivered: string | null = null;
+  private lobbyT = 0;
   remotes = new Map<string, Remote>(); colliderToRemote = new Map<number, string>(); colliderToVehicle = new Map<number, string>();
   weapon = 'pistol'; mag: Record<string, number> = {}; reloadT = 0; fireT = 0; aiming = false; scoped = false;
   pickups: Pickup[] = []; streetGrid = new Map<string, StreetPt[]>(); streetNames: string[] = [];
@@ -353,7 +354,7 @@ export class Game {
     this.selectWeapon(this.store.weapons().includes('pistol') ? 'pistol' : 'fists');
 
     this.shop = new Shop(this.store, {
-      spawnVehicle: (m) => this.deliverCar(m), selectWeapon: (w) => this.selectWeapon(w), consume: (id) => this.consume(id),
+      spawnVehicle: (m) => this.deliverCar(m), selectWeapon: (w) => this.selectWeapon(w), consume: (id) => this.consume(id), needs: (id) => this.needsHeal(id),
       click: () => this.audio.click(), cash: () => this.audio.cash(), denied: () => this.audio.click(),
     });
     this.setupHud();
@@ -406,6 +407,7 @@ export class Game {
       if (a === 'private') { const code = Math.random().toString(36).slice(2, 7).toUpperCase(); this.net.connect(code, true); this.hud.toast(`Private session ${code}. Friends join with that code.`); this.menu(false); return; }
       if (a === 'join') { const code = prompt('Session code')?.trim().toUpperCase(); if (code) { this.net.connect(code, true); this.menu(false); } return; }
       if (a.startsWith('tp:')) { this.travel(a.slice(3)); this.menu(false); }
+      if (a.startsWith('tpp:')) { if (this.teleportToPlayer(a.slice(4))) this.menu(false); else this.menu(true); }
     };
   }
 
@@ -573,6 +575,7 @@ export class Game {
       if (I.hit('KeyH') && this.car) { if (this.car.T.id === 'police' || this.car.T.id === 'ambulance' || this.car.T.id === 'firetruck') this.car.siren = !this.car.siren; else this.car.lightsOn = !this.car.lightsOn; }
       if (I.hit('Tab') && this.car) this.cam.cycleCar();
       if (I.hit('KeyR') && !this.car) this.reload();
+      if (I.hit('KeyK')) this.quickHeal();
       const owned = this.ownedWeapons();
       for (let d = 1; d <= 7; d++) if (I.hit('Digit' + d)) { const inSlot = owned.filter((w) => WEAPONS[w].slot === d - 1); if (inSlot.length) this.selectWeapon(inSlot[(inSlot.indexOf(this.weapon) + 1) % inSlot.length]); }
       if (I.mouse.wheel && !this.car && !this.scoped) { const i = owned.indexOf(this.weapon); this.selectWeapon(owned[(i + I.mouse.wheel + owned.length) % owned.length]); }
@@ -686,13 +689,31 @@ export class Game {
 
     // ---- HUD
     this.frames++; this.fpsT += dt; if (this.fpsT >= 1) { this.fps = this.frames; this.frames = 0; this.fpsT = 0; }
+    if (this.hud.menuOpen && this.net.online) { this.lobbyT -= dt; if (this.lobbyT <= 0) { this.lobbyT = 1; this.hud.menuPlayers(this.otherPlayers()); } }
     this.hudT -= dt; this.helpT -= dt; if (this.helpT < 0 && this.helpT > -1 && !this.waitGround) { this.hud.help(''); this.helpT = -2; }
     if (this.hudT <= 0) { this.hudT = 0.1; this.drawHud(focus); }
 
     if (!this.noRender) this.gfx.render();
   }
 
-  private menu(v: boolean) { this.hud.menu(v, this.settings, { room: this.net.room, players: this.remotes.size + 1, online: this.net.online }); }
+  private menu(v: boolean) { this.hud.menu(v, this.settings, { room: this.net.room, players: this.remotes.size + 1, online: this.net.online, others: this.otherPlayers() }); }
+  /** everyone else in the room, nearest first, for the menu's player list */
+  private otherPlayers() {
+    const me = this.player.pos;
+    return [...this.remotes.values()].map((r) => {
+      const p = r.avatar.root.position; const st = this.nearestStreet(p.x, p.z, 80);
+      return { id: r.id, name: r.name, where: (st && this.streetNames[st.s]) || this.locationName(p) || 'Brookline', dist: Math.hypot(p.x - me.x, p.z - me.z) };
+    }).sort((a, b) => a.dist - b.dist);
+  }
+  /** land on the pavement right beside another player */
+  teleportToPlayer(id: string) {
+    const r = this.remotes.get(id); if (!r) { this.hud.toast('That player has left'); return false; }
+    if (this.robbery.inside) this.robbery.exit();
+    const p = r.avatar.root.position; const yaw = r.avatar.root.rotation.y;
+    const o = this.openSpot(p.x - Math.sin(yaw) * 2.5, p.z - Math.cos(yaw) * 2.5);
+    this.teleport(o.x, o.z, yaw); this.hud.toast(`Teleported to ${r.name}`, 'good');
+    return true;
+  }
   private inRegion(p: { x: number; z: number }) { for (const r of this.regions.values()) if (Math.hypot(p.x - r.center.x, p.z - r.center.z) < 1600) return true; return false; }
 
   // ------------------------------------------------------------------ HUD
@@ -743,7 +764,7 @@ export class Game {
       ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car
       ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Q', 'radio'], ...(this.car.T.id === 'taxi' ? [['J', this.jobs.active ? 'off duty' : 'taxi fares'] as [string, string]] : []), ...(this.car.T.id === 'police' ? [['J', this.vigilante.active ? 'off duty' : 'vigilante calls'] as [string, string]] : []), ...(this.car.T.id === 'ambulance' ? [['J', this.medic.active ? 'off duty' : 'paramedic calls'] as [string, string]] : []), ...(this.car.T.id === 'bike' ? [['J', this.delivery.active ? 'end shift' : 'food delivery'] as [string, string]] : []), ...(this.car.T.id === 'firetruck' ? [['Click', 'water cannon'] as [string, string], ['J', this.fire.active ? 'off duty' : 'firefighter calls'] as [string, string]] : []), ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
-      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'your cars'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
+      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['K', 'heal'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'your cars'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
   }
 
   locationName(p: THREE.Vector3) {
@@ -783,11 +804,22 @@ export class Game {
     this.useItem(d.ammo, n); this.mag[this.weapon] = have + n; if (!instant) this.audio.click();
   }
   private useItem(id: string, n: number) { this.store.useCount(id, n); if (this.store.online) this.net.send({ t: 'use', item: id, n }); }
+  /** whether a health item would help right now */
+  needsHeal(id: string) { const P = this.player; return !P.dead && (id === 'armor' ? P.armor < 100 : P.health < 100); }
   consume(id: string) {
     if (this.store.count(id) <= 0) { this.hud.toast('You have none. Buy one first.'); return; }
-    if (id === 'medkit') { if (this.player.health >= 100) { this.hud.toast('Health is already full.'); return; } this.player.health = 100; }
+    if (this.player.dead) return;
+    if (id === 'medkit' || id === 'bandage') { if (this.player.health >= 100) { this.hud.toast('Health is already full.'); return; } this.player.health = id === 'medkit' ? 100 : Math.min(100, this.player.health + 35); }
     if (id === 'armor') { if (this.player.armor >= 100) { this.hud.toast('Armor is already full.'); return; } this.player.armor = 100; }
-    this.useItem(id, 1); this.audio.cash(); this.hud.toast(id === 'medkit' ? 'Health restored.' : 'Armor on.', 'good');
+    this.useItem(id, 1); this.audio.cash(); this.hud.toast(id === 'armor' ? 'Armor on.' : id === 'medkit' ? 'Health restored.' : 'Patched up: +35 health.', 'good');
+  }
+  /** K: use the smallest heal you carry that does the job, so a scratch doesn't burn a full kit */
+  private quickHeal() {
+    const P = this.player; if (P.dead) return;
+    if (P.health >= 100) { this.hud.toast('Health is already full.'); return; }
+    const b = this.store.count('bandage'), m = this.store.count('medkit');
+    if (!b && !m) { this.hud.toast('No bandages or first aid kits. Buy some in the shop (I), under Health.'); return; }
+    this.consume(b && (P.health >= 65 || !m) ? 'bandage' : 'medkit');
   }
 
   private shoot(d: WeaponDef) {
@@ -1019,7 +1051,7 @@ export class Game {
     for (const v of this.vehicles.values()) { if (v.remote || v.dead) continue; const d = v.pos().distanceTo(P.pos); if (d < bd) { bd = d; best = v; } }
     if (!best) {
       const c = this.streamer.nearestParked(P.pos.x, P.pos.z, 4.5);
-      if (c) { best = this.wakeParked(c); this.hud.toast('You took a parked ' + carLabel(CAR_TYPES[c.type].id) + '.'); }
+      if (c) { best = this.wakeParked(c); this.hud.toast('You broke into a parked ' + carLabel(CAR_TYPES[c.type].id) + '. The alarm went off and the police are on the way.', 'warn'); this.police.report('steal'); this.audio.crash(2); }
     }
     if (!best) { this.hud.toast('No car close enough. Walk up to a parked car or a car in traffic and press F.'); return; }
     if (best.auto) this.carjack(best);
@@ -1032,8 +1064,8 @@ export class Game {
     const away = door.clone().sub(this.player.pos).setY(0); if (away.lengthSq() < 0.01) away.set(1, 0, 0);
     this.peds.ejected(door.x, door.z, away);
     this.peds.panic(door, 20);
-    this.hud.toast('You pulled the driver out of the ' + carLabel(v.T.id) + '.');
-    this.police.crime('jack', door);
+    this.hud.toast('You pulled the driver out of the ' + carLabel(v.T.id) + '. They called the police.', 'warn');
+    this.police.report('jack'); // the driver calls it in, so a stolen car always brings the police
     this.audio.crash(4);
   }
   private enterCar(v: Vehicle) {

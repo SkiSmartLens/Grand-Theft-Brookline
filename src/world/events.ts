@@ -68,6 +68,7 @@ export class StreetEvents {
     if (this.victim && pd.alive(this.victim)) pd.release(this.victim);
     if (this.bag) { this.bag.removeFromParent(); this.bag = null; }
     this.victim = this.thief = null; this.stage = 'idle'; this.T = R(150, 260); this.mark(null);
+    this.H.help(''); // the chase is over, so its instructions go too
   }
 
   update(dt: number) {

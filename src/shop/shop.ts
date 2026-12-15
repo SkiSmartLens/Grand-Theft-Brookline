@@ -3,10 +3,10 @@ import { CATEGORIES, ITEMS, Item, ITEM, WEAPONS, Category, levelForXp } from '..
 import { ProfileStore } from './profile';
 import { WeaponPreview } from './preview';
 
-const ICON: Record<Category, string> = { weapons: '🔫', ammo: '🎯', vehicles: '🚗', upgrades: '🔧', paint: '🎨', clothing: '👕', cosmetics: '🧢', progression: '🏠' };
+const ICON: Record<Category, string> = { weapons: '🔫', health: '❤️', ammo: '🎯', vehicles: '🚗', upgrades: '🔧', paint: '🎨', clothing: '👕', cosmetics: '🧢', progression: '🏠' };
 const money = (n: number) => '$' + n.toLocaleString('en-US');
 
-export interface ShopHooks { spawnVehicle(model: string): void; selectWeapon(id: string): void; consume(id: string): void; click(): void; cash(): void; denied(): void }
+export interface ShopHooks { spawnVehicle(model: string): void; selectWeapon(id: string): void; consume(id: string): void; needs(id: string): boolean; click(): void; cash(): void; denied(): void }
 
 export class Shop {
   private pv = new WeaponPreview();
@@ -60,7 +60,9 @@ export class Shop {
     const stats = w ? `<div class="sd-stats">${bar('Damage', (w.dmg * w.pellets) / 220)}${bar('Fire rate', Math.min(1, 0.07 / w.rof * 1.2))}${bar('Range', Math.min(1, w.range / 700))}${bar('Accuracy', 1 - Math.min(1, w.spread * 12))}<div class="sd-ammo">Magazine ${w.mag || '—'} · ${w.ammo ? ITEM[w.ammo]?.name.replace(/ x\d+$/, '') : 'no ammo'}</div></div>` : '';
     let btn = '';
     if (s.locked) btn = `<button disabled>Unlocks at level ${it.level}</button>`;
-    else if (it.stack) btn = `<button class="buy">Buy for ${money(it.price)}</button>` + ((it.id === 'armor' || it.id === 'medkit') && s.count > 0 ? `<button class="use">Use one (${s.count})</button>` : '');
+    else if (it.cat === 'health') btn = (this.hooks.needs(it.id) ? `<button class="heal" ${p.money < it.price ? 'disabled' : ''}>${it.id === 'armor' ? 'Put it on now' : 'Heal now'} for ${money(it.price)}</button>` : '')
+      + `<button class="buy" ${p.money < it.price ? 'disabled' : ''}>Buy one to carry</button>` + (s.count > 0 ? `<button class="use">Use one (${s.count})</button>` : '');
+    else if (it.stack) btn = `<button class="buy">Buy for ${money(it.price)}</button>`;
     else if (!s.owned) btn = `<button class="buy" ${p.money < it.price ? 'disabled' : ''}>Buy for ${money(it.price)}</button>`;
     else if (it.cat === 'vehicles') btn = `<button class="use">Deliver it here</button>`;
     else if (it.cat === 'weapons') btn = `<button class="use">Hold it</button>`;
@@ -70,19 +72,20 @@ export class Shop {
     det.innerHTML = `${has3d ? '<canvas class="sd-view" width="480" height="300"></canvas>' : `<div class="sd-ic">${ICON[it.cat]}</div>`}<h3>${it.name}</h3><p>${it.desc}</p>${stats}<div class="sd-act">${btn}</div>`;
     const cv = det.querySelector('.sd-view') as HTMLCanvasElement | null; if (cv && wid) this.pv.start(wid, cv); else this.pv.stop();
     det.querySelector('.buy')?.addEventListener('click', () => this.buy(it));
+    det.querySelector('.heal')?.addEventListener('click', async () => { if (await this.buy(it)) this.hooks.consume(it.id); });
     det.querySelector('.use')?.addEventListener('click', () => this.use(it));
   }
-  private primary(it: Item) { const s = this.status(it); if (!s.owned || it.stack) this.buy(it); else this.use(it); }
+  private primary(it: Item) { const s = this.status(it); if (it.cat === 'health' && this.hooks.needs(it.id)) { void this.buy(it).then((ok) => ok && this.hooks.consume(it.id)); return; } if (!s.owned || it.stack) this.buy(it); else this.use(it); }
   private async buy(it: Item) {
     const r = await this.store.buy(it.id);
-    if (r.ok) { this.hooks.cash(); this.msg(`Bought ${it.name}.`); const w = it.data?.weapon as string | undefined; if (w) this.hooks.selectWeapon(w); }
-    else { this.hooks.denied(); this.msg(r.reason || 'Could not buy that.'); }
+    if (r.ok) { this.hooks.cash(); this.msg(`Bought ${it.name}.`); const w = it.data?.weapon as string | undefined; if (w) this.hooks.selectWeapon(w); return true; }
+    this.hooks.denied(); this.msg(r.reason || 'Could not buy that.'); return false;
   }
   private use(it: Item) {
     const slot = this.equippedSlot(it); const p = this.store.profile;
     if (it.cat === 'vehicles') { this.hooks.spawnVehicle(it.data!.model as string); this.toggle(false); return; }
     if (it.cat === 'weapons') { this.hooks.selectWeapon(it.data!.weapon as string); this.msg(`Holding ${it.name}.`); return; }
-    if (it.id === 'armor' || it.id === 'medkit') { this.hooks.consume(it.id); return; }
+    if (it.cat === 'health') { this.hooks.consume(it.id); return; }
     if (slot) { this.store.equip(slot, p.equip[slot] === it.id ? null : it.id); this.hooks.click(); }
   }
   msg(t: string) { const m = this.el.querySelector('#shop-msg')!; m.textContent = t; clearTimeout(this.msgT); this.msgT = window.setTimeout(() => (m.textContent = 'Press I or Esc to close. The game keeps running.'), 3500); }

@@ -1,8 +1,7 @@
 // Casual online multiplayer over Lovable Cloud Realtime. Each browser owns its local player and
 // vehicle, broadcasts small state snapshots, and interpolates everyone else. Presence owns the
 // roster so departing players disappear. No account or separately hosted WebSocket server is needed.
-import type { RealtimeChannel } from '@supabase/supabase-js';
-import { supabase } from '@/integrations/supabase/client';
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { PROTOCOL, C2S, S2C, NetPlayer, NetVehicle, PlayerLook } from '../../shared/protocol';
 import { applyPurchase, newProfile, WEAPONS, type Profile } from '../../shared/catalog';
 import { lookFromEquip } from '../../shared/look';
@@ -26,6 +25,22 @@ function makePlayerId(): string {
 }
 
 export const playerId = makePlayerId();
+
+/** How long a join may take before we give up on it and try again, so the menu never just says "Joining…" */
+export const JOIN_TIMEOUT_MS = 12000;
+
+// The Cloud client is loaded only when someone goes online. If this copy of the game was built without the
+// Cloud settings (a local build, or a host other than Lovable), the game still loads and plays offline.
+let cloud: Promise<SupabaseClient | null> | null = null;
+function cloudClient(): Promise<SupabaseClient | null> {
+  if (!cloud) {
+    const env = import.meta.env;
+    cloud = !env.VITE_SUPABASE_URL || !env.VITE_SUPABASE_PUBLISHABLE_KEY
+      ? Promise.resolve(null)
+      : import('@/integrations/supabase/client').then((m) => m.supabase as unknown as SupabaseClient).catch((e) => { console.warn('[net] online play unavailable:', e); return null; });
+  }
+  return cloud;
+}
 const round = (n: number, places = 2) => +n.toFixed(places);
 const vec3 = (v: [number, number, number]): [number, number, number] => [round(v[0]), round(v[1]), round(v[2])];
 
@@ -60,6 +75,9 @@ export class Net {
   private generation = 0;
   private want: { room?: string; priv?: boolean } = {};
   private dead = false;
+  private client: SupabaseClient | null = null;
+  private joinTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoRetry = false;
 
   constructor(public name: string) {
     this.name = cleanPlayerName(name);
@@ -74,6 +92,8 @@ export class Net {
   }
 
   connect(room?: string, priv = false) {
+    if (!this.autoRetry) this.retries = 0; // someone pressed Join: give it a fresh set of tries
+    this.autoRetry = false;
     const generation = ++this.generation;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
@@ -85,12 +105,39 @@ export class Net {
     this.players.clear(); this.vehicles.clear(); this.pending.clear(); this.sequences.clear(); this.snaps = [];
     this.roster = new Set([this.you]);
     this.lastWire = ''; this.lastSentAt = 0; this.sendT = 1;
+    this.dropChannel();
+    this.onStatus?.(destination.priv ? `Joining room ${destination.code}…` : 'Joining the public city…');
+    if (this.joinTimer) clearTimeout(this.joinTimer);
+    this.joinTimer = setTimeout(() => {
+      this.joinTimer = null;
+      if (generation !== this.generation || this.online) return;
+      console.warn('[net] join timed out');
+      this.generation++; this.dropChannel();
+      this.onStatus?.('Could not reach the online city — retrying…');
+      this.scheduleReconnect();
+    }, JOIN_TIMEOUT_MS);
+    void cloudClient().then((client) => {
+      if (generation !== this.generation) return;
+      if (!client) {
+        if (this.joinTimer) clearTimeout(this.joinTimer);
+        this.joinTimer = null;
+        this.onStatus?.('Offline · online play is not set up on this copy of the game');
+        this.onMsg?.({ t: 'error', text: 'Online play is not set up on this copy of the game. Play it at the Lovable link to join friends.' });
+        return;
+      }
+      this.client = client;
+      this.join(client, generation, destination);
+    });
+  }
+
+  private dropChannel() {
     const old = this.channel;
     this.channel = null;
-    if (old) void supabase.removeChannel(old);
+    if (old && this.client) void this.client.removeChannel(old).catch(() => {});
+  }
 
-    this.onStatus?.(destination.priv ? `Joining room ${destination.code}…` : 'Joining the public city…');
-    const channel = supabase.channel(roomTopic(destination.code, destination.priv), {
+  private join(client: SupabaseClient, generation: number, destination: { code: string; priv: boolean }) {
+    const channel = client.channel(roomTopic(destination.code, destination.priv), {
       config: { broadcast: { self: false }, presence: { key: this.you } },
     });
     this.channel = channel;
@@ -125,7 +172,7 @@ export class Net {
         if (typeof p.who === 'string' && this.roster.has(p.who)) this.onMsg?.({ t: 'died', who: p.who, by: p.by, w: p.w });
       })
       .on('presence', { event: 'sync' }, () => this.syncRoster())
-      .subscribe(async (status) => {
+      .subscribe(async (status, err) => {
         if (generation !== this.generation || channel !== this.channel) return;
         console.log('[net] channel:', status, destination.code);
         if (status === 'SUBSCRIBED') {
@@ -134,12 +181,22 @@ export class Net {
             this.onStatus?.('This city is full (8 players). Try a private room.');
             this.onMsg?.({ t: 'error', text: 'That session is full. Create or join a private room.' });
             this.generation++;
-            this.channel = null;
-            await supabase.removeChannel(channel);
+            if (this.joinTimer) clearTimeout(this.joinTimer);
+            this.joinTimer = null;
+            this.dropChannel();
             return;
           }
           const tracked = await channel.track({ name: this.name, look: this.look });
-          if (tracked !== 'ok' || generation !== this.generation) return;
+          if (generation !== this.generation) return;
+          if (tracked !== 'ok') {
+            console.warn('[net] presence track failed:', tracked);
+            this.generation++; this.dropChannel();
+            this.onStatus?.('Could not join the online city — retrying…');
+            this.scheduleReconnect();
+            return;
+          }
+          if (this.joinTimer) clearTimeout(this.joinTimer);
+          this.joinTimer = null;
           this.online = true;
           this.retries = 0;
           this.presenceWire = JSON.stringify({ name: this.name, look: this.look });
@@ -148,6 +205,7 @@ export class Net {
           return;
         }
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          console.warn('[net] channel', status, err?.message ?? '');
           this.online = false;
           this.onStatus?.('Connection lost — retrying…');
           this.scheduleReconnect();
@@ -163,6 +221,7 @@ export class Net {
     this.retries++;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
+      this.autoRetry = true;
       this.connect(this.want.room, this.want.priv);
     }, 3000);
   }
@@ -172,9 +231,9 @@ export class Net {
     this.online = false;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    const old = this.channel;
-    this.channel = null;
-    if (old) void supabase.removeChannel(old);
+    if (this.joinTimer) clearTimeout(this.joinTimer);
+    this.joinTimer = null;
+    this.dropChannel();
   }
 
   private syncPresence() {
@@ -208,7 +267,7 @@ export class Net {
     }
     this.pushSnap();
     const count = next.size;
-    this.onStatus?.(`Online · ${this.isPrivate ? 'Room ' + this.room : 'Public city'} · ${count}/${MAX_ROOM_PLAYERS} player${count === 1 ? '' : 's'}`);
+    if (this.online) this.onStatus?.(`Online · ${this.isPrivate ? 'Room ' + this.room : 'Public city'} · ${count}/${MAX_ROOM_PLAYERS} player${count === 1 ? '' : 's'}`);
   }
 
   private broadcast(event: string, payload: Record<string, unknown>) {

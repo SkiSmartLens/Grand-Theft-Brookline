@@ -202,7 +202,18 @@ export class Hud {
     const el = this.el.querySelector('#hud-keys') as HTMLElement; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
   }
 
-  menu(open: boolean, s?: Settings, extra?: { room: string; players: number; online: boolean }) {
+  private playerRows(list: { id: string; name: string; where: string; dist: number }[]) {
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+    return list.length ? list.map((o) => `<div class="mp-row"><span class="mp-name">${esc(o.name)}</span><span class="mp-where">${esc(o.where)} · ${o.dist < 1000 ? Math.round(o.dist) + ' m' : (o.dist / 1000).toFixed(1) + ' km'} away</span><button data-a="tpp:${esc(o.id)}">Teleport</button></div>`).join('')
+      : '<p class="menu-net">No one else is here yet. Friends can join the same city from their menu.</p>';
+  }
+  /** refresh just the player list while the menu is open, so sliders and the name box are left alone */
+  menuPlayers(list: { id: string; name: string; where: string; dist: number }[]) {
+    const box = this.el.querySelector('#hud-menu .menu-players') as HTMLElement | null; if (!box || !this.menuOpen) return;
+    const html = this.playerRows(list); if (box.innerHTML === html) return; box.innerHTML = html;
+    box.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => this.onMenuAction?.((b as HTMLElement).dataset.a!)));
+  }
+  menu(open: boolean, s?: Settings, extra?: { room: string; players: number; online: boolean; others?: { id: string; name: string; where: string; dist: number }[] }) {
     this.menuOpen = open; const m = this.el.querySelector('#hud-menu') as HTMLElement; m.classList.toggle('hidden', !open);
     if (!open || !s) return; document.exitPointerLock?.();
     const opt = (k: string, label: string, html: string) => `<label><span>${label}</span>${html}</label>`;
@@ -225,10 +236,11 @@ export class Hud {
       ${opt('name', 'Your name', `<input type="text" maxlength="16" data-k="name" value="${s.name.replace(/"/g, '')}">`)}
       <h3>Multiplayer</h3><p class="menu-net">${extra?.online ? (extra.room === 'PUBLIC-1' ? `Online in the <b>public city</b> with ${extra.players} player${extra.players === 1 ? '' : 's'} (8 maximum).` : `Online in private room <b>${extra.room}</b> with ${extra.players} player${extra.players === 1 ? '' : 's'} (8 maximum).`) : 'Playing offline. Join the public city to play together; no sign-in needed.'}</p>
       <div class="menu-btns"><button data-a="public">Join public city</button><button data-a="private">New private room</button><button data-a="join">Join by code…</button></div>
+      ${extra?.online ? `<div class="menu-players">${this.playerRows(extra.others ?? [])}</div>` : ''}
       <h3>Travel</h3><div class="menu-btns"><button data-a="tp:coolidge">Coolidge Corner</button><button data-a="tp:o_7">Georges Island</button></div>
       </section></div>
       <div class="menu-foot"><button data-a="resume" class="primary">Resume</button><button data-a="fullscreen">Full screen (O)</button><a href="./">Back to the start screen</a><a href="./classic/">Play Ivaan's version</a></div>
-      <details><summary>Controls</summary><p>WASD move · Shift sprint · Space jump · C crouch · mouse look · left click shoot · right click aim · R reload · 1–7 or wheel weapons · F enter/leave or take a parked car · V deliver your car · H lights / siren · Tab camera view · Shift nitro (driving) · Space handbrake · I shop · M map · T teleport (map: click or T on a spot) · Enter chat · O full screen · Esc menu</p></details></div>`;
+      <details><summary>Controls</summary><p>WASD move · Shift sprint · Space jump · C crouch · mouse look · left click shoot · right click aim · R reload · K heal (bandages or first aid kit) · 1–7 or wheel weapons · F enter/leave or take a parked car · V deliver your car · H lights / siren · Tab camera view · Shift nitro (driving) · Space handbrake · I shop · M map · T teleport (map: click or T on a spot) · Enter chat · O full screen · Esc menu</p></details></div>`;
     m.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('change', () => {
       const i = el as HTMLInputElement; const k = i.dataset.k as keyof Settings; const v = i.type === 'checkbox' ? i.checked : i.type === 'range' ? +i.value : i.value;
       let ns: Settings = { ...s, [k]: v } as Settings; if (k === 'quality') ns = { ...ns, ...PRESETS[v as Quality] };
