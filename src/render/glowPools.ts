@@ -21,6 +21,18 @@ vec3 glowAt(vec3 p,vec3 n){vec3 acc=vec3(0.);
     float nl=max(0.,dot(n,d*inversesqrt(r2)));float k=L.w>40.?1.:0.;
     acc+=mix(vec3(1.,.74,.46),vec3(1.,.86,.66),k)*(mod(L.w,40.))*nl/(r2+1.5)*(1.-smoothstep(300.,900.,r2));}
   return acc*uGlowOn;}
+// mirror images of the lamps, lit windows and headlights in a wet street: tight across, stretched along the view
+vec3 glowRefl(vec3 p,float rough){vec3 acc=vec3(0.);vec3 V=normalize(cameraPosition-p);vec3 R=vec3(-V.x,V.y,-V.z);
+  float hR=atan(R.z,R.x);float eR=asin(clamp(R.y,-1.,1.));float sh=.014+rough*.06;float sv=.07+rough*.5;
+  for(int i=0;i<${GLOW_N};i++){vec4 L=uGlow[i];if(L.w<=0.)continue;vec3 d=L.xyz-p;float r=length(d);if(r>140.)continue;vec3 u=d/r;
+    float dh=atan(u.z,u.x)-hR;dh=mod(dh+3.14159,6.28318)-3.14159;float dv=asin(clamp(u.y,-1.,1.))-eR;
+    float k=L.w>40.?1.:0.;float g=exp(-dh*dh/(sh*sh*(1.+k*12.)))*exp(-dv*dv/(sv*sv));
+    acc+=mix(vec3(1.,.72,.42),vec3(1.,.88,.7),k)*mod(L.w,40.)*mix(.04,.004,k)*g/(1.+r*.03);}
+  for(int i=0;i<8;i++){vec4 B=uBeamP[i];if(B.w<=0.)continue;vec3 d=B.xyz-p;float r=length(d);if(r>90.)continue;vec3 u=d/r;
+    float face=smoothstep(.1,.7,dot(uBeamD[i],-u));if(face<=0.)continue;
+    float dh=atan(u.z,u.x)-hR;dh=mod(dh+3.14159,6.28318)-3.14159;float dv=asin(clamp(u.y,-1.,1.))-eR;
+    acc+=vec3(1.,.96,.9)*B.w*1.6*face*exp(-dh*dh/(sh*sh*1.5))*exp(-dv*dv/(sv*sv))/(1.+r*.05);}
+  return acc*uGlowOn;}
 `;
 
 type Src = { x: number; y: number; z: number; s: number };

@@ -60,6 +60,9 @@ export class Gfx {
   private pmrem: THREE.PMREMGenerator;
   private envScene = new THREE.Scene();
   private envSky = new Sky();
+  /** the city around the horizon and an overcast layer, so reflections show buildings and grey cloud instead of a bright sky */
+  private envCity!: THREE.Mesh;
+  private envCloud!: THREE.Mesh;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private envTimer = 0;
   private lastSunDir = new THREE.Vector3();
@@ -99,6 +102,11 @@ export class Gfx {
     this.envScene.add(this.envSky);
     const envGround = new THREE.Mesh(new THREE.CircleGeometry(900, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x5a5246 }));
     envGround.position.y = -20; this.envScene.add(envGround);
+    this.envCity = new THREE.Mesh(new THREE.CylinderGeometry(800, 800, 200, 64, 1, true), new THREE.MeshBasicMaterial({ map: skylineTexture(), transparent: true, side: THREE.BackSide, depthWrite: false, fog: false }));
+    this.envCity.position.y = 80; this.envCity.renderOrder = 2;
+    this.envCloud = new THREE.Mesh(new THREE.SphereGeometry(950, 32, 16), new THREE.MeshBasicMaterial({ color: 0x888888, transparent: true, opacity: 0, side: THREE.BackSide, depthWrite: false, fog: false }));
+    this.envCloud.renderOrder = 1;
+    this.envScene.add(this.envCloud, this.envCity);
 
     // lights
     this.sun.castShadow = true;
@@ -237,6 +245,10 @@ export class Gfx {
       const eu = (this.envSky.material as THREE.ShaderMaterial).uniforms;
       for (const key of ['turbidity', 'rayleigh', 'mieCoefficient', 'mieDirectionalG']) eu[key].value = su[key].value;
       eu.sunPosition.value.copy(this.sunDir.y < -0.05 ? new THREE.Vector3(0, -0.05, 1) : this.sunDir);
+      { const lum = lerp(0.03, 1, day) * lerp(1, dim, 0.5);
+        (this.envCity.material as THREE.MeshBasicMaterial).color.setRGB(0.55 * lum + 0.05 * this.nightness, 0.52 * lum + 0.035 * this.nightness, 0.5 * lum + 0.02 * this.nightness);
+        const cm = this.envCloud.material as THREE.MeshBasicMaterial; const g = lerp(0.02, 1.05, day) * lerp(1, dim, 0.6);
+        cm.color.setRGB(g, g * 1.02, g * 1.06); cm.opacity = clamp((this.wx.cloud - 0.45) / 0.4, 0, 1); this.envCloud.visible = cm.opacity > 0.01; }
       const rt = this.pmrem.fromScene(this.envScene as any, 0, 1, 2000);
       this.envRT?.dispose(); this.envRT = rt;
       this.scene.environment = rt.texture;
@@ -306,4 +318,20 @@ export class Gfx {
     }
     this.rain.instanceMatrix.needsUpdate = true;
   }
+}
+
+/** a band of rooftops for the reflection map: buildings fill the bottom of the band, sky shows above them */
+function skylineTexture() {
+  const W = 2048, H = 128; const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d')!;
+  let r = 7; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  // the cylinder spans 20 m below the horizon to 180 m above, so the horizon sits at 90% of the height
+  const hz = H * 0.9;
+  for (let px = 0; px < W;) {
+    const w = 20 + rnd() * 70; const h = hz * (0.25 + rnd() * rnd() * 0.75); const shade = 80 + rnd() * 60;
+    x.fillStyle = `rgb(${shade},${shade * 0.92},${shade * 0.86})`; x.fillRect(px, H - h - (H - hz), w + 1, h + (H - hz));
+    // rows of windows
+    for (let wy = H - h - (H - hz) + 4; wy < hz - 3; wy += 6) for (let wx = px + 3; wx < px + w - 3; wx += 5) { x.fillStyle = rnd() < 0.5 ? 'rgba(30,34,42,0.6)' : 'rgba(150,160,170,0.35)'; x.fillRect(wx, wy, 2, 3); }
+    px += w;
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.repeat.x = 3; return t;
 }

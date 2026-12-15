@@ -67,7 +67,7 @@ export function groundMaterial() {
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + ground)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=pRough;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal=bumpN(normal,pH,-vViewPosition,faceDirection);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=vec3(pSpark)*.5;if(uGlowOn>0.)totalEmissiveRadiance+=diffuseColor.rgb*glowAt(vWP,vec3(0.,1.,0.))*(1.+(1.-pRough)*1.5);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=vec3(pSpark)*.5;if(uGlowOn>0.){totalEmissiveRadiance+=diffuseColor.rgb*glowAt(vWP,vec3(0.,1.,0.))*(1.+(1.-pRough)*1.5);float wr=smoothstep(.55,.08,pRough);if(wr>0.)totalEmissiveRadiance+=glowRefl(vWP,pRough)*wr;}')
         .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n#ifdef USE_ENVMAP\nradiance*=pEnv;\n#endif');
   };
   m.customProgramCacheKey = () => 'gtb-ground';
@@ -93,13 +93,15 @@ export function farTerrainMaterial(map: THREE.Texture, bounds: { W: number; H: n
 export function markMaterial() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
   m.onBeforeCompile = (sh: Shader) => {
-    sh.uniforms.uWet = U.wet; sh.uniforms.uSnow = U.snow;
+    sh.uniforms.uWet = U.wet; sh.uniforms.uSnow = U.snow; Object.assign(sh.uniforms, GU);
     sh.vertexShader = 'varying vec3 vWP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP=(modelMatrix*vec4(transformed,1.)).xyz;');
-    sh.fragmentShader = 'uniform float uWet;uniform float uSnow;varying vec3 vWP;\n' + NOISE + sh.fragmentShader
+    sh.fragmentShader = 'uniform float uWet;uniform float uSnow;varying vec3 vWP;\n' + NOISE + GLOW_GLSL + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
       {float wear=smoothstep(.45,.75,fbm(vWP.xz*1.7));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.19,.2),wear*.55);
        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.85,.87,.9),uSnow*.8);if(wear>.92)discard;}`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(.7,.2,uWet);');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(.7,.2,uWet);')
+      // the same lamp light and wet reflections as the road under the paint
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif(uGlowOn>0.){totalEmissiveRadiance+=diffuseColor.rgb*glowAt(vWP,vec3(0.,1.,0.))*(1.+uWet*1.2);if(uWet>.05)totalEmissiveRadiance+=glowRefl(vWP,.2)*uWet*.6;}');
   };
   m.customProgramCacheKey = () => 'gtb-mark';
   return m;
