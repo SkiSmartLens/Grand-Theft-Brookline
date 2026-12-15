@@ -18,11 +18,13 @@ export interface RobberyHost {
   sparks(at: THREE.Vector3): void;
   pressed(code: string): boolean;
   buy(cost: number, heal: number): 'ok' | 'money' | 'full';
+  /** the barber: next haircut, next colour, or beard on/off. Returns what happened for a toast. */
+  barber(what: 'style' | 'color' | 'beard'): { ok: boolean; text: string };
 }
 
 interface Atm { front: StoreFront; mesh: THREE.Group; screen: THREE.MeshStandardMaterial; col: RAPIER.Collider; at: THREE.Vector3; hp: number; brokeAt: number }
 
-const LOOT: Record<string, [number, number]> = { market: [350, 700], pharmacy: [400, 900], shop: [300, 800], food: [150, 450], cafe: [120, 380], bar: [250, 650] };
+const LOOT: Record<string, [number, number]> = { market: [350, 700], pharmacy: [400, 900], shop: [300, 800], food: [150, 450], cafe: [120, 380], bar: [250, 650], salon: [180, 420] };
 // what each kind of shop sells over the counter, and how much health it gives back
 const MENU: Record<string, [string, number, number]> = {
   food: ['a meal', 12, 50], cafe: ['a coffee and a muffin', 7, 30], bar: ['a burger and a soda', 15, 50],
@@ -101,6 +103,11 @@ export class Robbery {
         this.H.toast(`You took $${amt} from the register. The clerk hit the silent alarm, so the police are on the way.`, 'good');
       }
     } else if (this.rooms.atDoor(P.pos)) this.H.help('E: leave');
+    else if (f.kind === 'salon' && !this.rooms.alarmed && this.rooms.chairNear(P.pos) >= 0) {
+      this.H.help('Barber chair · E: new haircut $25 · G: hair colour $15 · B: beard on/off $10');
+      const what = this.H.pressed('KeyE') ? 'style' : this.H.pressed('KeyG') ? 'color' : this.H.pressed('KeyB') ? 'beard' : null;
+      if (what) { const r = this.H.barber(what); this.H.toast(r.text, r.ok ? 'good' : ''); }
+    }
     else if (!this.rooms.alarmed && MENU[f.kind] && clerk.distanceTo(P.pos) < 3.4) {
       const [what, cost, heal] = MENU[f.kind];
       this.H.help(`E: buy ${what} for $${cost} (+${heal} health)${open ? ' · or aim a gun at the clerk to rob the register' : ''}`);

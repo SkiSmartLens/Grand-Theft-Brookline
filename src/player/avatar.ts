@@ -212,11 +212,7 @@ export class Avatar {
     this.neck.add(this.head); this.head.position.y = 0.17;
     const hg = headGeo(); if (fem) hg.scale(0.95, 0.97, 0.96); else if (heavy) hg.scale(1.05, 1, 1.02);
     mesh(hg, M.skin, this.head);
-    const hair = hairGeo(); if (hs === 'buzz') hair.scale(0.975, 0.96, 0.975); if (hs === 'curly') hair.scale(1.12, 1.12, 1.1); if (hs !== 'bald') mesh(hair, M.hair, this.head);
-    if (hs === 'long') mesh(longHairGeo(), M.hair, this.head);
-    if (hs === 'bun') { mesh(ball(0.052, 1, 0.9, 1, 12, 10), M.hair, this.head, 0, 0.1, -0.09); }
-    if (hs === 'pony') { mesh(new THREE.CapsuleGeometry(0.028, 0.16, 4, 10).rotateX(0.35), M.hair, this.head, 0, -0.03, -0.14); }
-    if (look.beard) { mesh(beardGeo(), M.hair, this.head); mesh(new THREE.CapsuleGeometry(0.007, 0.04, 3, 8).rotateZ(Math.PI / 2).scale(1, 1.2, 0.7), M.hair, this.head, 0, -0.038, 0.105); }
+    this.setHair(hs, !!look.beard);
     for (const s of [1, -1]) {
       mesh(ball(0.026, 0.45, 1, 0.75, 10, 8), M.skin, this.head, 0.108 * s, 0.0, -0.005); // ears
       mesh(ball(0.0125, 1.15, 0.7, 0.5, 12, 10), M.white, this.head, 0.035 * s, 0.022, 0.097);
@@ -280,8 +276,23 @@ export class Avatar {
     this.dress(look);
   }
 
+  /** hair cut and beard (a barber can change them); the meshes hang off the head */
+  hairStyle = ''; hasBeard = false;
+  setHair(hs: NonNullable<PlayerLook['hairStyle']>, beard: boolean) {
+    if (hs === this.hairStyle && beard === this.hasBeard) return;
+    this.hairStyle = hs; this.hasBeard = beard;
+    for (const c of [...this.head.children]) if (c.userData.hair) this.head.remove(c);
+    const M = this.mats; const put = (g: THREE.BufferGeometry, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, M.hair); o.position.set(x, y, z); o.castShadow = true; o.userData.hair = true; this.head.add(o); };
+    const hair = hairGeo(); if (hs === 'buzz') hair.scale(0.975, 0.96, 0.975); if (hs === 'curly') hair.scale(1.12, 1.12, 1.1); if (hs !== 'bald') put(hair);
+    if (hs === 'long') put(longHairGeo());
+    if (hs === 'bun') put(new THREE.SphereGeometry(0.052, 12, 10).scale(1, 0.9, 1), 0, 0.1, -0.09);
+    if (hs === 'pony') put(new THREE.CapsuleGeometry(0.028, 0.16, 4, 10).rotateX(0.35), 0, -0.03, -0.14);
+    if (beard) { put(beardGeo()); put(new THREE.CapsuleGeometry(0.007, 0.04, 3, 8).rotateZ(Math.PI / 2).scale(1, 1.2, 0.7), 0, -0.038, 0.105); }
+  }
   dress(look: PlayerLook) {
     this.look = look;
+    if (look.hairStyle) this.setHair(look.hairStyle, !!look.beard);
+    if (look.hairColor !== undefined) this.mats.hair.color.setHex(look.hairColor);
     this.mats.top.color.setHex(look.top ?? 0x3b5f8a); this.mats.legs.color.setHex(look.legs ?? 0x2a3550); this.mats.shoes.color.setHex(look.shoes ?? 0x222222);
     this.mats.skin.color.setHex(SKINS[(look.skin ?? 1) % SKINS.length]);
     for (const c of [...this.extras.children]) this.extras.remove(c);

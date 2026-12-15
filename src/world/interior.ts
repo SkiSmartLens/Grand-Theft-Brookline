@@ -6,12 +6,13 @@
 import * as THREE from 'three';
 import { Physics, G, groups, RAPIER, quatY } from '../physics/physics';
 import { Avatar } from '../player/avatar';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 
 export interface StoreFront { id: number; name: string; kind: string; x: number; y: number; z: number; fx: number; fz: number; robbedAt: number }
 
 const LIFT = 900; // how far above the street the room is built
 const W = 12, D = 10, H = 3.3;
-const WALL: Record<string, number> = { market: 0xe9e4d6, pharmacy: 0xf2f2f0, shop: 0xe8e1d4, food: 0x8a3b2a, cafe: 0xc9b28f, bar: 0x2f2320 };
+const WALL: Record<string, number> = { market: 0xe9e4d6, pharmacy: 0xf2f2f0, shop: 0xe8e1d4, food: 0x8a3b2a, cafe: 0xc9b28f, bar: 0x2f2320, salon: 0xe9dede };
 const _v = new THREE.Vector3();
 
 function tileTexture(a: string, b: string, n = 8) {
@@ -30,6 +31,8 @@ const M = (c: number, r = 0.7, m = 0) => new THREE.MeshStandardMaterial({ color:
 export class Interiors {
   group = new THREE.Group(); active: StoreFront | null = null; clerk: Avatar;
   private room = new THREE.Group(); private cols: RAPIER.Collider[] = []; private lights: THREE.PointLight[] = [];
+  /** barber chairs in a salon, in the room's frame */
+  chairs: THREE.Vector3[] = [];
   private clerkSpot = new THREE.Vector3(); private clerkYaw = 0; private hands = 0; private calm = 0;
   /** robbery in progress: 0..1 */
   progress = 0; alarmed = false; private said = false;
@@ -54,12 +57,14 @@ export class Interiors {
   /** walk out: remove the room, return the spot on the pavement outside the door */
   leave() {
     const s = this.active; this.phys.remove(this.cols); this.group.visible = false;
-    for (const o of [...this.room.children]) { this.room.remove(o); o.traverse((m) => { if ((m as THREE.Mesh).geometry) (m as THREE.Mesh).geometry.dispose(); }); }
-    this.lights.length = 0; this.active = null;
+    for (const o of [...this.room.children]) { this.room.remove(o); if ((o as any).isReflector) (o as any).dispose(); o.traverse((m) => { if ((m as THREE.Mesh).geometry) (m as THREE.Mesh).geometry.dispose(); }); }
+    this.lights.length = 0; this.chairs.length = 0; this.active = null;
     return s ? { p: new THREE.Vector3(s.x + s.fx * 0.8, s.y + 0.1, s.z + s.fz * 0.8), yaw: Math.atan2(s.fx, s.fz) } : null;
   }
   /** close to the door inside the room */
   atDoor(p: THREE.Vector3) { const s = this.active; if (!s) return false; this.world(s, 0, 0, -0.6, _v); return Math.hypot(p.x - _v.x, p.z - _v.z) < 1.5 && Math.abs(p.y - _v.y) < 2.5; }
+  /** the nearest barber chair within reach of p (world space), or -1 */
+  chairNear(p: THREE.Vector3) { const s = this.active; if (!s) return -1; let best = -1, bd = 1.3; this.chairs.forEach((c, i) => { this.world(s, c.x + 0.7, 0, c.z, _v); const d = Math.hypot(p.x - _v.x, p.z - _v.z); if (d < bd && Math.abs(p.y - _v.y) < 2.5) { bd = d; best = i; } }); return best; }
   clerkPos() { const p = this.clerk.root.position; return this.active ? this.world(this.active, p.x, p.y, p.z, new THREE.Vector3()) : p.clone(); }
 
   private box(w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material | THREE.Material[], solid = true, cast = true) {
@@ -74,7 +79,7 @@ export class Interiors {
   private build(s: StoreFront) {
     const k = s.kind; const rnd = mulberry(s.id * 7919 + 17);
     const wall = M(WALL[k] ?? 0xe6e0d2, 0.9); const trim = M(0x2a2a2a, 0.6);
-    const floor = new THREE.MeshStandardMaterial({ map: tileTexture(k === 'bar' ? '#3a2a20' : k === 'food' || k === 'cafe' ? '#7a5a3a' : '#d9d6cf', k === 'bar' ? '#2c2018' : k === 'food' || k === 'cafe' ? '#6c4e32' : '#bcb8b0'), roughness: 0.35, metalness: 0.05 });
+    const floor = new THREE.MeshStandardMaterial({ map: tileTexture(k === 'salon' ? '#ecebe8' : k === 'bar' ? '#3a2a20' : k === 'food' || k === 'cafe' ? '#7a5a3a' : '#d9d6cf', k === 'salon' ? '#161616' : k === 'bar' ? '#2c2018' : k === 'food' || k === 'cafe' ? '#6c4e32' : '#bcb8b0'), roughness: 0.35, metalness: 0.05 });
     floor.map!.repeat.set(W / 2, D / 2);
     // shell: floor, ceiling, walls (solid)
     this.box(W, 0.2, D, 0, -0.2, -D / 2, floor);
@@ -122,6 +127,35 @@ export class Interiors {
       const mm = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.3), new THREE.MeshStandardMaterial({ map: menu, emissiveMap: menu, emissive: 0xffffff, emissiveIntensity: 0.2 })); mm.position.set(-4.2, 2.1, -D + 0.02); this.room.add(mm);
       if (k === 'cafe') this.box(0.6, 0.45, 0.45, 3.6, 1.03, -5, M(0x9a9a9a, 0.25, 0.8), false);
       if (k === 'bar') for (let i = 0; i < 5; i++) { const x = 2.8, z = -2 - i * 0.8; this.box(0.4, 0.05, 0.4, x - 0.2, 0.75, z, M(0x8a1c1c, 0.6), false); this.box(0.06, 0.75, 0.06, x - 0.2, 0, z, M(0x888888, 0.3, 0.8), false, false); }
+    } else if (k === 'salon') {
+      // three barber chairs facing a long mirror on the left wall, a wash basin, a bench to wait on
+      const leather = M(0x7a1414, 0.38, 0.05), chrome = M(0xd8d8dc, 0.12, 1), black = M(0x161616, 0.5);
+      // a real mirror: you can watch the barber's work
+      const mir = new Reflector(new THREE.PlaneGeometry(7.2, 1.5), { textureWidth: 1024, textureHeight: 256, color: 0xb8bcc0, multisample: 0, clipBias: 0.003 });
+      mir.position.set(-W / 2 + 0.04, 1.7, -4.8); mir.rotation.y = Math.PI / 2; this.room.add(mir);
+      this.box(0.08, 0.06, 7.4, -W / 2 + 0.06, 2.45, -4.8, chrome, false, false); this.box(0.08, 0.06, 7.4, -W / 2 + 0.06, 0.92, -4.8, chrome, false, false);
+      this.box(0.5, 0.05, 7.2, -W / 2 + 0.25, 0.9, -4.8, M(0xf2efe8, 0.3), false); // counter under the mirror
+      this.box(0.46, 0.85, 7.2, -W / 2 + 0.23, 0, -4.8, M(0x2a2a2e, 0.5), true);
+      this.products(-W / 2 + 0.2, -8, -1.6, [0.95], 0.1, 0.16, 'bottle', rnd, false);
+      for (const z of [-2.5, -4.8, -7.1]) {
+        const x = -4.3; this.chairs.push(new THREE.Vector3(x, 0, z));
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.06, 24), chrome); base.position.set(x, 0.03, z); this.room.add(base);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.42, 16), chrome); post.position.set(x, 0.27, z); this.room.add(post);
+        this.box(0.62, 0.14, 0.6, x, 0.46, z, leather, false); this.box(0.12, 0.82, 0.6, x + 0.3, 0.55, z, leather, false); this.box(0.14, 0.2, 0.42, x + 0.31, 1.38, z, leather, false);
+        for (const dz of [-0.33, 0.33]) { this.box(0.56, 0.06, 0.08, x - 0.02, 0.76, z + dz, black, false); this.box(0.05, 0.22, 0.05, x - 0.22, 0.56, z + dz, chrome, false, false); }
+        this.box(0.36, 0.04, 0.4, x - 0.55, 0.2, z, chrome, false, false); // footrest
+        this.cols.push(this.phys.world.createCollider(RAPIER.ColliderDesc.cylinder(0.4, 0.3).setTranslation(...this.world(s, x + 0.1, 0.4, z, _v).toArray() as [number, number, number]).setCollisionGroups(groups(G.WORLD, 0xffff))));
+        const L = new THREE.PointLight(0xfff0e0, 6, 4, 1.8); L.position.set(-5.3, 2.6, z); this.room.add(L); this.lights.push(L);
+      }
+      // wash basin at the back and a waiting bench by the window
+      this.box(0.9, 0.85, 0.6, -4.6, 0, -D + 0.32, M(0x1c1c1c, 0.4), true); this.box(0.7, 0.12, 0.45, -4.6, 0.85, -D + 0.32, M(0xf4f4f4, 0.15), false);
+      this.box(0.04, 0.35, 0.04, -4.6, 0.97, -D + 0.12, chrome, false, false);
+      this.box(2.6, 0.45, 0.5, 0.6, 0, -1.2, M(0x3a2a20, 0.6), true); this.box(2.6, 0.1, 0.5, 0.6, 0.45, -1.2, leather, false);
+      const price = textTexture(['HAIRCUT  25', 'COLOUR  15', 'BEARD  10'], '#1c1414', '#f3e6d8', 768, 420, 'italic bold 60px Georgia, serif');
+      const pm = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.2), new THREE.MeshStandardMaterial({ map: price, emissiveMap: price, emissive: 0xffffff, emissiveIntensity: 0.2 })); pm.position.set(-3.6, 1.9, -D + 0.02); this.room.add(pm);
+      // a barber pole beside the door
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.9, 24), new THREE.MeshStandardMaterial({ map: poleTexture(), emissive: 0xffffff, emissiveIntensity: 0.25, emissiveMap: poleTexture(), roughness: 0.2 }));
+      pole.position.set(-1.4, 1.7, -0.25); pole.userData.spin = true; this.room.add(pole);
     } else {
       // aisles of shelves and a row of fridges along the back wall
       const shelf = M(0xd8d8d8, 0.5, 0.3);
@@ -156,6 +190,7 @@ export class Interiors {
   /** the clerk: raises their hands while a gun is pointed at them */
   update(dt: number, threatened: boolean) {
     if (!this.active) return;
+    for (const o of this.room.children) if (o.userData.spin) o.rotation.y += dt * 2;
     if (threatened) { this.calm = 0; this.hands = Math.min(1, this.hands + dt * 4); } else { this.calm += dt; if (this.calm > 6) this.hands = Math.max(0, this.hands - dt); }
     this.clerk.animate(dt, 0, { grounded: true, aiming: false, pitch: 0 });
     if (this.hands > 0) {
@@ -168,4 +203,9 @@ export class Interiors {
   }
 }
 
+function poleTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d')!; x.fillStyle = '#f4f4f4'; x.fillRect(0, 0, 128, 128);
+  for (let i = -4; i < 8; i++) { x.fillStyle = i % 2 ? '#c8102e' : '#1f3f8f'; x.beginPath(); x.moveTo(i * 32, 128); x.lineTo(i * 32 + 16, 128); x.lineTo(i * 32 + 144, 0); x.lineTo(i * 32 + 128, 0); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 function mulberry(a: number) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }

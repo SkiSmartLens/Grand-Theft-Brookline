@@ -8,7 +8,7 @@ export const MAX_SPEED = { foot: 9, car: 75 };
 
 export interface PlayerLook { top?: number; legs?: number; shoes?: number; skin?: number; hat?: string; hatColor?: number; face?: string; neck?: string; back?: string;
   /** body shape: 0 average, 1 feminine, 2 heavy; cut of the top; trousers; hair; beard (shape is set when the avatar is made) */
-  body?: number; style?: 'jacket' | 'tee' | 'hoodie' | 'coat'; pants?: 'jeans' | 'shorts' | 'skirt'; hairStyle?: 'short' | 'buzz' | 'curly' | 'long' | 'bun' | 'pony' | 'bald'; beard?: boolean; }
+  body?: number; style?: 'jacket' | 'tee' | 'hoodie' | 'coat'; pants?: 'jeans' | 'shorts' | 'skirt'; hairStyle?: 'short' | 'buzz' | 'curly' | 'long' | 'bun' | 'pony' | 'bald'; beard?: boolean; hairColor?: number; }
 
 /** compact state for one player in a snapshot */
 export interface NetPlayer {

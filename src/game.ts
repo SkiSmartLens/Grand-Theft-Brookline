@@ -24,6 +24,7 @@ import { Demolition } from './world/demolition';
 import { loadCarModels } from './vehicles/glbCars';
 import { Player } from './player/player';
 import { Avatar, lookFromEquip } from './player/avatar';
+import { HAIR_STYLES, HAIR_COLORS } from '../shared/look';
 import { CameraRig } from './player/camera';
 import { Vehicle, DriveInput, typeIndex } from './vehicles/vehicle';
 import { CAR_TYPES, TYPE_BY_ID } from './vehicles/carModels';
@@ -227,6 +228,16 @@ export class Game {
       sparks: (at) => { for (let i = 0; i < 3; i++) this.weapons.puff(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.3, Math.random() * 0.3, (Math.random() - 0.5) * 0.3)), 0.08, 0.35, 0xffd27a); },
       pressed: (c) => this.input.hit(c),
       buy: (cost, heal) => { const P = this.player; if (this.store.profile.money < cost) return 'money'; if (P.health >= 100) return 'full'; this.store.earnLocal(-cost, 0); P.health = Math.min(100, P.health + heal); this.audio.cash(); return 'ok'; },
+      barber: (what) => {
+        const cost = what === 'style' ? 25 : what === 'color' ? 15 : 10; const st = this.store; if (st.profile.money < cost) return { ok: false, text: 'You need $' + cost + '.' };
+        const cur = (st.profile.equip.hair ?? '').split(':'); let style: string = (HAIR_STYLES as readonly string[]).includes(cur[1]) ? cur[1] : 'short'; let col = parseInt(cur[2] ?? '', 16); if (!isFinite(col)) col = HAIR_COLORS[0];
+        let text = '';
+        if (what === 'style') { style = HAIR_STYLES[((HAIR_STYLES as readonly string[]).indexOf(style) + 1) % HAIR_STYLES.length]; text = style === 'bald' ? 'The barber shaves your head clean.' : 'The barber gives you a ' + style + ' cut.'; }
+        else if (what === 'color') { col = HAIR_COLORS[(HAIR_COLORS.indexOf(col) + 1) % HAIR_COLORS.length]; text = 'New hair colour.'; }
+        if (what === 'beard') { const on = st.profile.equip.beard !== 'beard'; st.equip('beard', on ? 'beard' : null); text = on ? 'The barber shapes you a full beard.' : 'A clean shave.'; if (!st.profile.equip.hair) st.equip('hair', 'hair:' + style + ':' + col.toString(16)); }
+        else st.equip('hair', 'hair:' + style + ':' + col.toString(16));
+        st.earnLocal(-cost, 0); this.audio.cash(); return { ok: true, text: text + ' (-$' + cost + ')' };
+      },
     });
     this.radio = new Radio(this.audio);
     // the export yard off Harvard Street: bring the cars on the buyer's list

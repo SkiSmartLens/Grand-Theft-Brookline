@@ -110,6 +110,7 @@ export function startServer(opts: ServerOpts = {}) {
       case 'equip': {
         const slot = String(m.slot); const p = { ...c.profile, equip: { ...c.profile.equip } };
         if (m.item === null) delete p.equip[slot];
+        else if (slot === 'hair' || slot === 'beard') { const v = String(m.item); if (slot === 'beard' ? v !== 'beard' : !/^hair:(short|buzz|curly|long|bun|pony|bald):[0-9a-f]{1,6}$/.test(v)) return; p.equip[slot] = v; } // the barber
         else { const it = ITEM[String(m.item)]; if (!it || !p.owned.includes(it.id)) return; p.equip[slot] = it.id; }
         setProfile(c, p); pushProfile(c); return;
       }
