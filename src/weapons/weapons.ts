@@ -7,11 +7,35 @@ import { U } from '../render/materials';
 
 const M = (c: number, metal = 0.6, r = 0.4) => new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: r });
 
-/** weapon model held in the right hand: barrel along +z of the hand after the hand's -90° pitch */
+/** How each weapon is held. Points are in the gun model's own space (x left, y up, z along the barrel).
+ *  grip: where the right hand closes; support: where the left hand goes; butt: the point that sits in the shoulder. */
+export type HoldKind = 'fists' | 'melee' | 'pistol' | 'rifle' | 'shoulder' | 'hip';
+export interface HoldDef { hold: HoldKind; grip: [number, number, number]; support?: [number, number, number]; butt?: [number, number, number]; pump?: boolean }
+export const HOLDS: Record<string, HoldDef> = {
+  fists: { hold: 'fists', grip: [0, 0, 0] },
+  bat: { hold: 'melee', grip: [0, 0, 0.07], support: [0, 0, 0.0] },
+  pistol: { hold: 'pistol', grip: [0, -0.058, -0.01] },
+  deagle: { hold: 'pistol', grip: [0, -0.058, -0.02] },
+  smg: { hold: 'rifle', grip: [0, -0.055, 0.004], support: [0, 0.0, 0.17], butt: [0, 0.02, -0.2] },
+  shotgun: { hold: 'rifle', grip: [0, -0.04, -0.08], support: [0, 0.005, 0.25], butt: [0, -0.03, -0.41], pump: true },
+  auto_shotgun: { hold: 'rifle', grip: [0, -0.058, 0.0], support: [0, 0.02, 0.27], butt: [0, -0.01, -0.35] },
+  rifle: { hold: 'rifle', grip: [0, -0.058, -0.036], support: [0, 0.012, 0.27], butt: [0, -0.005, -0.34] },
+  sniper: { hold: 'rifle', grip: [0, -0.066, -0.05], support: [0, 0.0, 0.2], butt: [0, -0.02, -0.47] },
+  grenade_launcher: { hold: 'rifle', grip: [0, -0.058, 0.0], support: [0, -0.05, 0.27], butt: [0, 0.0, -0.3] },
+  rpg: { hold: 'shoulder', grip: [0, -0.03, 0.014], support: [0, -0.03, 0.215], butt: [0, 0.03, -0.12] },
+  minigun: { hold: 'hip', grip: [-0.05, -0.07, -0.08], support: [0.05, -0.07, -0.08] },
+};
+export function holdOf(id: string): HoldDef { return HOLDS[id] ?? HOLDS.fists; }
+
+/** The rotation that takes the gun model's frame into the hand's frame: the barrel runs along the
+ *  fingers' direction (hand -y), the top of the gun along the knuckles toward the index finger (hand +x). */
+export const GRIP_FRAME = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0)));
+
+/** weapon model for the right hand: its grip sits at the origin, turned into the hand's frame */
 export function weaponModel(id: string): THREE.Object3D | null {
   const m = WEAPON_MODELS[id]?.(); if (!m) return null;
-  const g = new THREE.Group(); m.position.y = 0.045; g.add(m);
-  g.rotation.x = -Math.PI / 2; return g;
+  const h = holdOf(id); const g = new THREE.Group(); m.position.set(-h.grip[0], -h.grip[1], -h.grip[2]); g.add(m);
+  g.quaternion.copy(GRIP_FRAME); return g;
 }
 
 export interface Hit { kind: 'world' | 'vehicle' | 'player' | 'none'; id?: string; point: THREE.Vector3; normal: THREE.Vector3; }

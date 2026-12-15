@@ -37,7 +37,7 @@ const SAFEHOUSES: Record<string, { label: string; x: number; z: number }> = {
   coolidge: { label: 'Coolidge Corner loft', x: 5281.3, z: 1599.2 },
 };
 
-interface Remote { id: string; name: string; avatar: Avatar; body: RAPIER.RigidBody; collider: RAPIER.Collider; weapon: string; lookKey: string; last: THREE.Vector3; speed: number; inCar: boolean }
+interface Remote { id: string; name: string; avatar: Avatar; body: RAPIER.RigidBody; collider: RAPIER.Collider; weapon: string; lookKey: string; last: THREE.Vector3; speed: number; vel: THREE.Vector3; inCar: boolean }
 interface Pickup { mesh: THREE.Object3D; x: number; y: number; z: number; amount: number; unlight?: () => void }
 interface StreetPt { x: number; z: number; s: number; dir: number }
 /** Coolidge Corner Theatre (290 Harvard St, Overture address point) and the old game's start, 40 m east and 60 m south of it */
@@ -372,7 +372,7 @@ export class Game {
 
     // ---- render positions
     for (const v of this.vehicles.values()) v.render(alpha, this.gfx.nightness, dt, this.time);
-    if (!this.car) P.render(alpha, dt, this.aiming, this.cam.pitch);
+    if (!this.car) P.render(alpha, dt, this.aiming, -this.cam.pitch);
     else P.avatar.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, seated: true });
     this.syncRemotes(dt);
 
@@ -462,10 +462,10 @@ export class Game {
   selectWeapon(id: string) {
     if (!WEAPONS[id] || (!this.store.weapons().includes(id) && id !== 'fists')) return;
     this.weapon = id; this.reloadT = 0;
-    this.player?.avatar.setWeapon(weaponModel(id));
+    this.player?.avatar.setWeapon(weaponModel(id), id);
     if (this.mag[id] === undefined && WEAPONS[id].ammo) { this.mag[id] = 0; this.finishReload(true); }
   }
-  private reload() { const d = WEAPONS[this.weapon]; if (!d.ammo || (this.mag[this.weapon] ?? 0) >= d.mag) return; if (this.store.count(d.ammo) <= 0) { this.hud.toast(`No ${ITEM[d.ammo]?.name ?? 'ammo'} left. Buy more in the shop (I).`); return; } this.reloadT = d.reload; this.audio.click(); }
+  private reload() { const d = WEAPONS[this.weapon]; if (!d.ammo || (this.mag[this.weapon] ?? 0) >= d.mag) return; if (this.store.count(d.ammo) <= 0) { this.hud.toast(`No ${ITEM[d.ammo]?.name ?? 'ammo'} left. Buy more in the shop (I).`); return; } this.reloadT = d.reload; this.player.avatar.reload(d.reload); this.audio.click(); }
   private finishReload(instant = false) {
     const d = WEAPONS[this.weapon]; if (!d.ammo) return; const have = this.mag[this.weapon] ?? 0;
     const n = Math.min(d.mag - have, this.store.count(d.ammo)); if (n <= 0) return;
@@ -496,7 +496,7 @@ export class Game {
     const moving = Math.hypot(P.vel.x, P.vel.z) > 1;
     const spread = (this.aiming ? 0.5 : 1.2) * (moving ? 1.6 : 1) * (P.crouch ? 0.7 : 1);
     this.audio.shot(d.sound);
-    if (d.slot === 0) P.punchT = 0.3;
+    if (d.slot === 0) P.punchT = 0.3; else P.avatar.fire(d.recoil);
     if (d.projectile) {
       const lob = d.projectile === 'grenade' ? aimDir.clone().add(new THREE.Vector3(0, 0.12, 0)).normalize() : aimDir;
       this.weapons.launchRocket(muzzle, lob, this.net.you || 'me', true, d.id);
@@ -627,7 +627,7 @@ export class Game {
     P.teleport(out.x, y, out.z); P.inVehicle = false; P.setCollide(true); P.yaw = v.yaw() + Math.PI / 2;
     this.cam.yaw = v.yaw() + Math.PI / 2; this.cam.pitch = 0.15;
     v.braking = false; this.car = null; this.audio.engine(false);
-    this.player.avatar.setWeapon(weaponModel(this.weapon));
+    this.player.avatar.setWeapon(weaponModel(this.weapon), this.weapon);
     if (!eject) this.net.send({ t: 'exitVeh' });
   }
   // ------------------------------------------------------------------ the shop you can walk into
@@ -755,6 +755,7 @@ export class Game {
         const o = new THREE.Vector3(...m.o), dir = new THREE.Vector3(...m.d);
         if (d.projectile) this.weapons.launchRocket(o, d.projectile === 'grenade' ? dir.clone().add(new THREE.Vector3(0, 0.12, 0)).normalize() : dir, m.by, false, d.id);
         else { const hits = this.weapons.fire(d, o, dir, this.remotes.get(m.by)?.body ?? null, 1); this.weapons.shotFx(d, o, hits); }
+        if (d.slot > 0) this.remotes.get(m.by)?.avatar.fire(d.recoil);
         this.audio.shot(d.sound, o.distanceTo(this.gfx.camera.position)); break;
       }
       case 'demolish': this.demo.remote(m.ids, m.d); break;
@@ -773,12 +774,12 @@ export class Game {
         if (id === this.net.you) continue; seen.add(id); const a = s.a.players.get(id) ?? b;
         const r = this.remote(b);
         const p = new THREE.Vector3(...a.p).lerp(new THREE.Vector3(...b.p), s.k);
-        r.speed = r.last.distanceTo(p) / Math.max(dt, 1e-3); r.last.copy(p);
+        { const iv = p.clone().sub(r.last).divideScalar(Math.max(dt, 1e-3)); if (iv.lengthSq() > 400) iv.set(0, 0, 0); r.vel.lerp(iv, 1 - Math.exp(-10 * dt)); r.speed = Math.hypot(r.vel.x, r.vel.z); } r.last.copy(p);
         r.inCar = b.m === 1; r.avatar.root.visible = !r.inCar;
         r.avatar.root.position.copy(p); r.avatar.root.rotation.y = lerpAngle(a.r, b.r, s.k);
         r.body.setNextKinematicTranslation({ x: p.x, y: p.y + 0.9, z: p.z }); r.collider.setEnabled(!r.inCar);
-        if (b.w !== r.weapon) { r.weapon = b.w ?? 'fists'; r.avatar.setWeapon(weaponModel(r.weapon)); }
-        r.avatar.animate(dt, Math.min(r.speed, 8), { grounded: true, aiming: !!((b.a ?? 0) & 1), pitch: 0, crouch: !!((b.a ?? 0) & 4) });
+        if (b.w !== r.weapon) { r.weapon = b.w ?? 'fists'; r.avatar.setWeapon(weaponModel(r.weapon), r.weapon); }
+        r.avatar.animate(dt, Math.min(r.speed, 8), { grounded: Math.abs(r.vel.y) < 2.5, vy: r.vel.y, vel: r.vel, aiming: !!((b.a ?? 0) & 1), pitch: 0, crouch: !!((b.a ?? 0) & 4) });
       }
       for (const [id, b] of s.b.vehicles) {
         if (b.drv === this.net.you || b.owner === this.net.you) continue; const mine = this.vehicles.get(id); if (mine && !mine.remote) continue;
@@ -797,7 +798,7 @@ export class Game {
       const avatar = new Avatar(n.look ?? {}); avatar.setName(n.n); this.gfx.scene.add(avatar.root);
       const body = this.phys.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(n.p[0], n.p[1] + 0.9, n.p[2]));
       const collider = this.phys.world.createCollider(RAPIER.ColliderDesc.capsule(0.58, 0.32).setCollisionGroups(groups(G.PED, G.WORLD | G.VEH)), body);
-      r = { id: n.id, name: n.n, avatar, body, collider, weapon: '', lookKey: '', last: new THREE.Vector3(...n.p), speed: 0, inCar: false };
+      r = { id: n.id, name: n.n, avatar, body, collider, weapon: '', lookKey: '', last: new THREE.Vector3(...n.p), speed: 0, vel: new THREE.Vector3(), inCar: false };
       this.remotes.set(n.id, r); this.colliderToRemote.set(collider.handle, n.id);
       this.hud.toast(`${n.n} is here.`);
     }

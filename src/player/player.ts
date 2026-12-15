@@ -64,12 +64,13 @@ export class Player {
     if (this.health <= 0) this.dead = true; return n;
   }
 
+  /** pitch: where the player aims, positive up */
   render(alpha: number, dt: number, aiming: boolean, pitch: number) {
     this.pos.lerpVectors(this.prev, this.cur, alpha);
     this.avatar.root.position.set(this.pos.x, this.pos.y - this.HH - this.R, this.pos.z);
     this.avatar.root.rotation.y = this.yaw;
     const sp = Math.hypot(this.vel.x, this.vel.z);
-    this.avatar.animate(dt, sp, { grounded: this.grounded || this.airTime < 0.15, aiming, pitch, crouch: this.crouch, punch: this.punchT });
+    this.avatar.animate(dt, sp, { grounded: this.grounded || this.airTime < 0.15, aiming, pitch, crouch: this.crouch, punch: this.punchT, vel: this.vel, vy: this.vel.y });
   }
   feet() { return new THREE.Vector3(this.pos.x, this.pos.y - this.HH - this.R, this.pos.z); }
   eye() { return new THREE.Vector3(this.pos.x, this.pos.y + 0.6 - (this.crouch ? 0.3 : 0), this.pos.z); }

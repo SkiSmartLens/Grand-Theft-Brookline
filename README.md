@@ -10,6 +10,7 @@ Open the site and pick a version on the start screen:
   high-detail zone around the start at Coolidge Corner with the real shops' names. Buildings take damage, and
   a building whose base is hit hard enough (RPG, grenades, tank shells, sustained fire) collapses into rubble (ramming one hard enough, above all in the tank, does it too);
   in multiplayer everyone in the session sees it fall.
+- **Character animation** – the player walks, runs, crouches, jumps and lands with a stride driven by real movement speed, hips that turn into the direction of travel and a body that leans into turns. Every gun is held with both hands on its own grip (rifles to the shoulder, pistols two-handed, the RPG on the shoulder, the minigun at the hip), with recoil, reloads, a shotgun pump, boxing punches and bat swings. Other players animate the same way.
 - **Tank** – buy the main battle tank in the shop (Vehicles), call it with V and get in with F. It drives on animated
   tracks and can turn on the spot; the turret follows the mouse and a click fires the main gun (3 s reload).
 - **Shop you can walk into** – a green ring with a $ sign on the sidewalk by the start (also on the map). Step
