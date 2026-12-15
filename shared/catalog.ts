@@ -85,6 +85,7 @@ export const ITEMS: Item[] = [
   { id: 'v_police', name: 'Retired cruiser', cat: 'vehicles', price: 30000, desc: 'Ex-Brookline PD. Lights still work.', level: 5, data: { model: 'police' } },
   { id: 'v_tank', name: 'Main battle tank', cat: 'vehicles', price: 150000, desc: 'Tracks, a turning turret and a main gun. Click to fire; aim with the mouse.', level: 6, data: { model: 'tank' } },
   { id: 'v_plane', name: 'Light aircraft', cat: 'vehicles', price: 90000, desc: 'A four-seat single-engine plane. W for full power, take off past about 100 km/h with Space to pull up; A and D bank, Shift pushes the nose down. Needs a long straight road.', level: 5, data: { model: 'plane' } },
+  { id: 'v_heli', name: 'Helicopter', cat: 'vehicles', price: 120000, desc: 'A light helicopter that takes off from any street. Space climbs, Shift descends, W and S fly forward and back, A and D turn.', level: 5, data: { model: 'heli' } },
   // ------------------------------------------------------------ upgrades (apply to every car you drive)
   { id: 'u_engine1', name: 'Engine tune stage 1', cat: 'upgrades', price: 2500, desc: '+15% power.', data: { power: 1.15 } },
   { id: 'u_engine2', name: 'Engine tune stage 2', cat: 'upgrades', price: 7000, desc: '+30% power.', level: 3, data: { power: 1.3 } },

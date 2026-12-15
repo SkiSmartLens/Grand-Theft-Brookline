@@ -25,10 +25,11 @@ export const CAR_TYPES: CarType[] = [
   { id: 'tank', n: 'Main Battle Tank', L: 7.2, W: 3.6, H: 2.3, max: 19, acc: 6.5, grip: 9.5, mass: 24000, shape: 'tank', drive: 'awd', cols: ['#ffffff', '#e6dcc4', '#cfd6c0'] },
   { id: 'plane', n: 'Light Aircraft', L: 7.6, W: 1.5, H: 2.0, max: 70, acc: 9.5, grip: 7, mass: 1100, shape: 'plane', drive: 'awd', cols: ['#ffffff'] },
   { id: 'taxi', n: 'Brookline Cab', L: 4.8, W: 1.86, H: 1.47, max: 54, acc: 9.5, grip: 7.2, mass: 1500, shape: 'taxi', drive: 'fwd', cols: ['#f2c230'] },
+  { id: 'heli', n: 'Helicopter', L: 4.0, W: 1.75, H: 2.3, max: 46, acc: 9, grip: 7, mass: 1300, shape: 'heli', drive: 'awd', cols: ['#ffffff'] },
 ];
 export const TYPE_BY_ID: Record<string, number> = Object.fromEntries(CAR_TYPES.map((t, i) => [t.id, i]));
 /** shop vehicle -> car type */
-export const SHOP_MODEL: Record<string, string> = { hatch: 'hatch', sedan: 'sedan', wagon: 'wagon', suv: 'suv', pickup: 'pickup', sports: 'sports', muscle: 'muscle', police: 'police', tank: 'tank', plane: 'plane' };
+export const SHOP_MODEL: Record<string, string> = { hatch: 'hatch', sedan: 'sedan', wagon: 'wagon', suv: 'suv', pickup: 'pickup', sports: 'sports', muscle: 'muscle', police: 'police', tank: 'tank', plane: 'plane', heli: 'heli' };
 
 function vc(g: THREE.BufferGeometry, c: number[]) {
   const n = g.attributes.position.count, a = new Float32Array(n * 3);

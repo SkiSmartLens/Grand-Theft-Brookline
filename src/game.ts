@@ -217,7 +217,7 @@ export class Game {
     // street races: stop a car on a pink start ring
     this.races = new Races({
       scene: this.gfx.scene, roads: this.roads, home: START, groundY: (x, z) => this.groundY(x, z),
-      car: () => { const c = this.car; if (!c || c.T.id === 'plane') return null; return { pos: c.pos(), speed: c.speed(), dead: !!c.dead, air: false }; },
+      car: () => { const c = this.car; if (!c || c.plane || c.heli) return null; return { pos: c.pos(), speed: c.speed(), dead: !!c.dead, air: false }; },
       placeName: (x, z) => { const s = this.nearestStreet(x, z, 60); return (s && this.streetNames[s.s]) || this.locationName(new THREE.Vector3(x, 0, z)); },
       pay: (n) => this.earn('delivery', n), toast: (t, k) => this.hud.toast(t, k), help: (t) => this.hud.help(t), big: (t, k) => this.hud.banner(t, k),
       beep: (hi) => this.audio.beep(hi), cash: () => {},
@@ -453,7 +453,7 @@ export class Game {
     // ---- physics
     if (!this.waitGround) {
       this.phys.advance(dt, (h) => {
-        for (const v of locals) { v.snap(); v.drive(h, v === this.car && !P.dead ? drive : v.auto ?? IDLE); }
+        for (const v of locals) { v.snap(); v.pilot = v === this.car && !P.dead; v.drive(h, v === this.car && !P.dead ? drive : v.auto ?? IDLE); }
         if (!this.car && !this.ride) { P.step(h, { ...move, jump: jumped }); jumped = false; }
       });
     } else if (this.car) { const p = this.car.body.translation(); this.car.body.setTranslation({ x: p.x, y: Math.max(p.y, this.streamer.terrain.height(p.x, p.z) + 0.6), z: p.z }, true); this.car.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
@@ -479,7 +479,7 @@ export class Game {
 
     // ---- camera
     if (this.ride) { const T = this.ride.T; this.cam.inCar(dt, T.pos.clone().setY(T.pos.y + 2.6), T.quat, T.yaw, T.v, new THREE.Vector3(1.5, -0.6, 0.6), 30, T.secs[0].body); }
-    else if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.T.L, this.car.body);
+    else if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.heli ? 16 : this.car.T.L, this.car.body);
     else this.cam.onFoot(dt, P.eye(), this.aiming, this.scoped, P.body);
     if (this.debugCam) { this.gfx.camera.position.copy(this.debugCam.p); this.gfx.camera.lookAt(this.debugCam.t); }
     if (this.shakeT > 0) { this.shakeT = Math.max(0, this.shakeT - dt * 0.3); const s = this.shakeT * 0.3, c = this.gfx.camera.position; c.x += (Math.random() - 0.5) * s; c.y += (Math.random() - 0.5) * s; c.z += (Math.random() - 0.5) * s; }
@@ -538,7 +538,7 @@ export class Game {
     const P = this.player; const p = this.store.profile; const def = WEAPONS[this.weapon];
     const reserve = def.ammo ? this.store.count(def.ammo) : 0;
     const ammo = def.ammo ? (this.reloadT > 0 ? 'reloading…' : `${this.mag[this.weapon] ?? 0} / ${reserve}`) : '';
-    this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.plane ? `altitude ${Math.max(0, Math.round(this.car.pos().y - this.streamer.terrain.height(this.car.pos().x, this.car.pos().z)))} m` : this.car.tank ? (this.car.gunCool > 0 ? 'main gun loading' : 'main gun ready (click)') : this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
+    this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.plane || this.car.heli ? `altitude ${Math.max(0, Math.round(this.car.pos().y - this.streamer.terrain.height(this.car.pos().x, this.car.pos().z)))} m` : this.car.tank ? (this.car.gunCool > 0 ? 'main gun loading' : 'main gun ready (click)') : this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
       loc: this.locationName(focus), clock: this.gfx.clock(), speed: this.car ? this.car.speed() : null, nitro: this.car && this.car.mods.nitro ? this.car.nitroFuel : null, aiming: this.aiming, scoped: this.scoped, fps: this.settings.showFps ? this.fps : undefined });
     const blips: Blip[] = [];
     if (this.shopAt) blips.push({ x: this.shopAt.x, z: this.shopAt.z, color: '#3fe07a', label: 'Shop', size: 6 });
@@ -559,6 +559,8 @@ export class Game {
     this.hud.drawMap(focus.x, focus.z, Math.PI - yaw, blips);
     this.hud.keys(this.ride
       ? [['E', 'get off at a stop'], ['F', 'jump off'], ['Mouse', 'look around'], ['M', 'map'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
+      : this.car?.heli
+      ? [['Space', 'climb'], ['Shift', 'descend'], ['W S', 'forward / back'], ['A D', 'turn'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car?.plane
       ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car
@@ -700,7 +702,7 @@ export class Game {
   private headBeams() {
     const night = this.gfx.nightness; if (night < 0.3) { glow.beams([]); return; }
     const cam = this.gfx.camera.position, out: typeof this.beamList = [];
-    const cand = [...this.vehicles.values()].filter((v) => !v.dead && !v.plane).map((v) => ({ v, d: v.pos().distanceToSquared(cam) })).filter((c) => c.d < 120 * 120).sort((a, b) => a.d - b.d).slice(0, 4);
+    const cand = [...this.vehicles.values()].filter((v) => !v.dead && !v.plane && !v.heli).map((v) => ({ v, d: v.pos().distanceToSquared(cam) })).filter((c) => c.d < 120 * 120).sort((a, b) => a.d - b.d).slice(0, 4);
     for (const { v } of cand) for (const side of [-1, 1]) {
       const b = this.beamList[out.length]; const q = v.group.quaternion;
       b.d.set(1, -0.07, 0).applyQuaternion(q).normalize();
@@ -831,7 +833,7 @@ export class Game {
     this.cam.syncFromCar(v.yaw()); this.cam.yaw = v.yaw(); this.cam.pitch = 0.18; this.lastVel.set(0, 0, 0);
     this.player.avatar.setWeapon(null);
     if (this.radio.station < 3) this.hud.toast('Radio: ' + this.radio.label + '  (Q changes station)', 'radio');
-    this.hud.help(v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
+    this.hud.help(v.heli ? 'The rotor spins up in a few seconds. Space to climb, Shift to descend, W/S forward and back, A/D turn, F get out.' : v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
   }
   exitCar(eject = false) {
     const v = this.car; if (!v) return; const P = this.player;
@@ -874,7 +876,7 @@ export class Game {
     if (this.delivered) { const old = this.vehicles.get(this.delivered); if (old && old !== this.car) this.removeVehicle(old); }
     const s = this.nearestStreet(P.pos.x, P.pos.z, 80);
     let x = P.pos.x + Math.sin(P.yaw) * 5, z = P.pos.z + Math.cos(P.yaw) * 5, rot = P.yaw - Math.PI / 2;
-    if (s) { const hw = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2; const w = model === 'plane' ? 0 : model === 'tank' ? hw * 0.3 : hw - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
+    if (s) { const hw = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2; const w = model === 'plane' || model === 'heli' ? 0 : model === 'tank' ? hw * 0.3 : hw - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
     const mods = this.store.carMods();
     const v = new Vehicle(this.phys, typeIndex(model), x, this.groundY(x, z) + 0.3, z, rot, { id: this.newVid(), mods });
     this.addVehicle(v); this.delivered = v.id;
@@ -940,7 +942,7 @@ export class Game {
   }
   /** near misses with other cars and drifts build a combo, like Ivaan's street cred */
   private streetCred(dt: number, air: boolean) {
-    const c = this.car!; if (c.dead || c.plane) return;
+    const c = this.car!; if (c.dead || c.plane || c.heli) return;
     const lv = c.body.linvel(); const sp = Math.hypot(lv.x, lv.z); const yaw = c.yaw(); const fx = Math.cos(yaw), fz = -Math.sin(yaw);
     const cp = c.body.translation(); const hw = c.T.W / 2, hl = c.T.L / 2;
     if (sp > 13) {
