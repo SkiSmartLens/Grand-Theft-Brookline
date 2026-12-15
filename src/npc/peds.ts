@@ -8,6 +8,7 @@ import { Avatar } from '../player/avatar';
 import { RAPIER, Physics, G, groups } from '../physics/physics';
 import type { Vehicle } from '../vehicles/vehicle';
 import type { Roads } from './roads';
+import { Ragdoll, RagHost } from './ragdoll';
 
 export interface PedHost {
   phys: Physics; scene: THREE.Scene; roads: Roads;
@@ -59,13 +60,14 @@ interface Ped {
   /** a gang member at hangout `gang` (0 for everyone else) */
   gang: number; t: number; hp: number; seed: number; cop: boolean; fireT: number; aim: number; losT: number; los: boolean;
   fleeT: number; dive: THREE.Vector3; shoutCD: number; checkT: number; gy: number; gyT: number;
+  rag: Ragdoll | null;
   fall: number; fallDir: number; downT: number; spin: number; nearCar: Vehicle | null; nearT: number; stopT: number; rollT: number; drop: number;
   bubble: THREE.Sprite | null; bubbleT: number; blood: THREE.Mesh | null;
   /** held up at gunpoint: how long they have been aimed at, when the gun last pointed at them, whether they already handed over the wallet */
   aimT: number; heldT: number; robbed: boolean;
 }
 
-const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _s = new THREE.Vector3();
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _s = new THREE.Vector3(), _r = new THREE.Vector3();
 const PED_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
 const BLOOD_MAT = new THREE.MeshBasicMaterial({ color: 0x4a0606, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
 const BLOOD_GEO = new THREE.CircleGeometry(0.7, 18).rotateX(-Math.PI / 2);
@@ -167,7 +169,7 @@ export class Peds {
     const col = this.H.phys.world.createCollider(RAPIER.ColliderDesc.capsule(0.55, 0.3).setTranslation(x, y + 0.9, z).setCollisionGroups(groups(G.PED, G.WORLD)));
     const p: Ped = { root, av, sk, col, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(), yaw: 0, spd: R(1.15, 1.6), walk: 0, edge, u, dir, side, off,
       state: 'walk', t: 0, hp: 60, seed: Math.random(), fleeT: 0, dive: new THREE.Vector3(), shoutCD: 0, checkT: Math.random() * 0.4, gy: y, gyT: 0,
-      fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null, cop: false, fireT: R(0.8, 1.6), aim: 0, losT: 0, los: false, aimT: 0, heldT: 0, robbed: false, gang: 0 };
+      rag: null, fall: 0, fallDir: 1, downT: 0, spin: 0, nearCar: null, nearT: 0, stopT: 0, rollT: 0, drop: 0, bubble: null, bubbleT: 0, blood: null, cop: false, fireT: R(0.8, 1.6), aim: 0, losT: 0, los: false, aimT: 0, heldT: 0, robbed: false, gang: 0 };
     this.at(edge, u, dir, off * side, _v); p.yaw = this.at(edge, Math.min(this.edges[edge].len, u + 1), dir, off * side, _w); p.yaw = Math.atan2(_w.x - _v.x, _w.z - _v.z) || p.yaw;
     this.byCollider.set(col.handle, p); this.list.push(p); return p;
   }
@@ -306,6 +308,10 @@ export class Peds {
     const fwdX = Math.sin(p.yaw), fwdZ = Math.cos(p.yaw); p.fallDir = h.x * fwdX + h.z * fwdZ > 0 ? 1 : -1;
     p.vel.set(h.x * fling, fling > 4 ? fling * 0.35 : 0, h.z * fling); p.spin = fling > 4 ? R(-3, 3) : 0;
     p.col.setEnabled(false); if (p.bubble) p.bubble.visible = false;
+    // go limp: a car throws the legs out from under them, a shot or a punch folds them over backwards
+    const car = fling > 4;
+    _r.set(h.x * fling, car ? fling * 0.3 + 1 : 0.4, h.z * fling);
+    p.rag = new Ragdoll(p.av, p.root, _r, car ? 1.35 : 0.45, car ? 4 : 0);
     this.panic(p.pos, 25);
     if (byPlayer && Math.random() < 0.85) p.drop = Math.round(R(10, 45)); // cash falls out once they land
   }
@@ -471,9 +477,28 @@ export class Peds {
     p.side = r < (_w.x - p.pos.x) ** 2 + (_w.z - p.pos.z) ** 2 ? 1 : -1;
   }
 
+  private ragHost: RagHost = {
+    ground: (x, z) => this.H.groundY(x, z),
+    blocked: (a, b) => { _s.set(b.x - a.x, 0, b.z - a.z); const L = _s.length(); if (L < 1e-4) return false; _s.divideScalar(L); return !!this.H.phys.ray({ x: a.x, y: Math.max(a.y, b.y) + 0.2, z: a.z }, _s, L + 0.15, groups(G.PED, G.WORLD)); },
+  };
   /** falling over and lying still */
   private updateDown(p: Ped, dt: number) {
     p.downT += dt;
+    if (p.rag) {
+      const r = p.rag;
+      if (!r.asleep) {
+        // a car running into the body shoves it along
+        for (const c of this.H.cars()) { if (c.dead) continue; const cp = c.pos(); r.pelvis(_r); if ((cp.x - _r.x) ** 2 + (cp.z - _r.z) ** 2 > 9) continue; const lv = c.body.linvel(); if (lv.x * lv.x + lv.z * lv.z < 9) continue; const lying = _r.y - this.H.groundY(_r.x, _r.z) < 0.45, k = lying ? 0.3 : 0.9; r.push(cp, 2.4, _s.set(lv.x * k, lying ? 0.6 : 1.5, lv.z * k)); }
+        r.step(Math.min(dt, 1 / 30), this.ragHost); r.apply(p.av, p.root);
+      } else if (!p.blood) r.apply(p.av, p.root);
+      r.pelvis(p.pos); p.gy = this.H.groundY(p.pos.x, p.pos.z);
+      if (p.drop && p.downT > 0.7) { this.H.onDrop(p.pos.x, p.gy, p.pos.z, p.drop); p.drop = 0; }
+      if (!p.blood && r.still > 0.3 && p.pos.y - p.gy < 0.35) {
+        const b = new THREE.Mesh(BLOOD_GEO, BLOOD_MAT); b.position.set(p.pos.x, p.gy + 0.03, p.pos.z); b.scale.setScalar(0.2); this.H.scene.add(b); p.blood = b;
+      }
+      if (p.blood && p.blood.scale.x < 1) p.blood.scale.setScalar(Math.min(1, p.blood.scale.x + dt * 0.15));
+      return;
+    }
     if (p.drop && p.downT > 0.7) { this.H.onDrop(p.pos.x + R(-0.5, 0.5), p.gy, p.pos.z + R(-0.5, 0.5), p.drop); p.drop = 0; }
     if (p.downT < 3) {
       p.vel.y -= 9.8 * dt; this.move(p, p.vel.x * dt, p.vel.z * dt); p.pos.y += p.vel.y * dt; p.yaw += p.spin * dt;
