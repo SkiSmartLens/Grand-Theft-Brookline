@@ -550,8 +550,8 @@ export class Game {
     }
     for (const v of this.vehicles.values()) {
       if (v.remote) continue; const p = v.pos(); const d = p.distanceTo(at); if (d > radius * 1.3) continue;
-      const k = 1 - d / (radius * 1.3); const m = v.body.mass(); const dir = p.clone().sub(at).normalize();
-      v.body.applyImpulse({ x: dir.x * m * 9 * k, y: m * (5 + 6 * k), z: dir.z * m * 9 * k }, true);
+      const m = v.body.mass(); const k = (1 - d / (radius * 1.3)) * Math.min(1, 2600 / m); const dir = p.clone().sub(at).normalize(); // heavy armour barely moves
+      v.body.applyImpulse({ x: dir.x * m * 9 * k, y: m * (5 + 6 * k) * (m > 5000 ? k : 1), z: dir.z * m * 9 * k }, true);
       v.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * m * 4 * k, y: (Math.random() - 0.5) * m * 2 * k, z: (Math.random() - 0.5) * m * 4 * k }, true);
       v.damage(dmg * 0.75 * k); this.carCheck(v);
       if (v === this.car) this.hurtMe(dmg * 0.25 * k);

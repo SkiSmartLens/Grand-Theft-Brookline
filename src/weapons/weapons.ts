@@ -94,8 +94,17 @@ export class Weapons {
   }
 
   explode(at: THREE.Vector3, size = 1) {
-    const fb = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), this.fireMat.clone()); fb.position.copy(at);
-    this.add(fb, 0.7, (k) => { fb.scale.setScalar((1 + k * 6) * size); (fb.material as THREE.MeshBasicMaterial).opacity = 1 - k; });
+    // fireball: a cluster of glowing, billowing flame sprites that burn from white-yellow to deep orange and die out
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.SpriteMaterial({ map: smokeTexture(), color: 0xffd9a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, rotation: Math.random() * Math.PI * 2 });
+      const f = new THREE.Sprite(mat); const off = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.7, Math.random() - 0.5).multiplyScalar(2.4 * size);
+      f.position.copy(at).add(off); const v = off.clone().multiplyScalar(2.2).add(new THREE.Vector3(0, 2.5 * size, 0)); const s0 = (1.6 + Math.random() * 1.6) * size, life = 0.5 + Math.random() * 0.45, spin = (Math.random() - 0.5) * 2;
+      const hot = new THREE.Color(0xfff0c8), mid = new THREE.Color(0xff8a2a), cool = new THREE.Color(0x7a1e06);
+      this.add(f, life, (k, dt) => {
+        f.position.addScaledVector(v, dt); v.multiplyScalar(Math.exp(-3 * dt)); f.scale.setScalar(s0 * (0.6 + 2.2 * Math.sqrt(k))); mat.rotation += spin * dt;
+        mat.color.copy(k < 0.35 ? hot.clone().lerp(mid, k / 0.35) : mid.clone().lerp(cool, (k - 0.35) / 0.65)).multiplyScalar(2.4 * (1 - k) ** 1.5);
+      }, () => mat.dispose());
+    }
     this.boomLight.position.copy(at); this.boomLight.intensity = 3000 * size;
     for (let i = 0; i < 14; i++) this.puff(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, Math.random() * 2, (Math.random() - 0.5) * 3).multiplyScalar(size)), 1.2 * size, 3.5, 0x2a2a2a);
     for (let i = 0; i < 20; i++) {

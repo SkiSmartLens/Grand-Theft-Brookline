@@ -42,7 +42,7 @@ function camo() {
   g.fillStyle = '#5d6340'; g.fillRect(0, 0, n, n);
   const blob = (col: string, k: number, size: number) => {
     g.fillStyle = col;
-    for (let i = 0; i < k; i++) { const x = r() * n, y = r() * n; g.beginPath(); const m = 9; for (let j = 0; j <= m; j++) { const a = (j / m) * Math.PI * 2, rr = size * (0.55 + r() * 0.6); for (const ox of [-n, 0, n]) for (const oy of [-n, 0, n]) if (!ox && !oy) g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.7); } g.closePath(); g.fill();
+    for (let i = 0; i < k; i++) { const x = r() * n, y = r() * n; g.beginPath(); const m = 9; const k1 = r() * 6, k2 = r() * 6, a1 = 0.18 + r() * 0.2; for (let j = 0; j <= 48; j++) { const a = (j / 48) * Math.PI * 2, rr = size * (0.85 + a1 * Math.sin(a * 3 + k1) + 0.12 * Math.sin(a * 5 + k2)); g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.7); } g.closePath(); g.fill();
       // wrap so the texture tiles
       for (const [ox, oy] of [[-n, 0], [n, 0], [0, -n], [0, n]]) { g.save(); g.translate(ox, oy); g.beginPath(); for (let j = 0; j <= m; j++) { const a = (j / m) * Math.PI * 2; g.lineTo(x + Math.cos(a) * size * 0.8, y + Math.sin(a) * size * 0.56); } g.fill(); g.restore(); } }
   };
