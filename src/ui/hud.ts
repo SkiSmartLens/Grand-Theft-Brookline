@@ -7,7 +7,7 @@ export interface Blip { x: number; z: number; color: string; label?: string; siz
 export class Hud {
   el: HTMLElement; mini: HTMLCanvasElement; big: HTMLCanvasElement; mapImg: HTMLImageElement | null = null;
   private toasts: HTMLElement; private chatLog: HTMLElement; private chatIn: HTMLInputElement; chatting = false;
-  menuOpen = false; bigMap = false; onChat?: (t: string) => void; onSettings?: (s: Settings) => void; onTeleport?: (x: number, z: number) => void; onMenuAction?: (a: string) => void; onFullscreen?: () => void; labels: { x: number; z: number; a: number; n: string; L: number }[] = []; swallowT = false;
+  menuOpen = false; bigMap = false; onChat?: (t: string) => void; onSettings?: (s: Settings) => void; onTeleport?: (x: number, z: number) => void; onWaypoint?: (x: number, z: number) => void; route: number[] | null = null; waypoint: { x: number; z: number } | null = null; onMenuAction?: (a: string) => void; onFullscreen?: () => void; labels: { x: number; z: number; a: number; n: string; L: number }[] = []; swallowT = false;
   constructor(public W: number, public H: number, overviewUrl: string) {
     this.el = document.createElement('div'); this.el.id = 'hud';
     this.el.innerHTML = `
@@ -72,14 +72,22 @@ export class Hud {
     c.fillStyle = '#29352a'; c.fillRect(0, 0, S, S);
     c.translate(S / 2, S / 2); c.rotate(-heading); const k = S / 2 / R; c.scale(k, k); c.translate(-px, -pz);
     if (this.mapImg) c.drawImage(this.mapImg, 0, 0, this.W, this.H);
+    if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 9 / k; this.path(c, this.route); c.stroke(); c.strokeStyle = '#c04bff'; c.lineWidth = 5.5 / k; this.path(c, this.route); c.stroke(); }
     for (const b of blips) { c.fillStyle = b.color; c.beginPath(); c.arc(b.x, b.z, (b.size ?? 5) / k, 0, Math.PI * 2); c.fill(); }
+    if (this.waypoint) { c.fillStyle = '#c04bff'; c.strokeStyle = '#fff'; c.lineWidth = 2 / k; c.beginPath(); c.arc(this.waypoint.x, this.waypoint.z, 7 / k, 0, Math.PI * 2); c.fill(); c.stroke(); }
     c.restore();
+    // a waypoint off the edge of the minimap: an arrow on the rim pointing at it
+    if (this.waypoint) {
+      const dx = this.waypoint.x - px, dz = this.waypoint.z - pz; const d = Math.hypot(dx, dz);
+      if (d > R * 0.92) { const a = Math.atan2(dz, dx) - heading; const r = S / 2 - 12; c.save(); c.translate(S / 2 + Math.cos(a) * r, S / 2 + Math.sin(a) * r); c.rotate(a); c.fillStyle = '#c04bff'; c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(8, 0); c.lineTo(-6, -6); c.lineTo(-6, 6); c.closePath(); c.fill(); c.stroke(); c.restore(); }
+    }
     c.save(); c.translate(S / 2, S / 2); c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(0, 3); c.lineTo(-6, 7); c.closePath(); c.fill(); c.stroke(); c.restore();
     c.save(); c.translate(S / 2, S / 2); c.rotate(-heading); c.fillStyle = '#fff'; c.font = 'bold 13px system-ui'; c.textAlign = 'center'; c.fillText('N', 0, -S / 2 + 16); c.restore();
     c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 3; c.beginPath(); c.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2); c.stroke();
     this.mv.px = px; this.mv.pz = pz;
     if (this.bigMap) this.drawBig(px, pz, heading, blips);
   }
+  private path(c: CanvasRenderingContext2D, r: number[], X = (x: number) => x, Y = (z: number) => z) { c.beginPath(); c.moveTo(X(r[0]), Y(r[1])); for (let i = 2; i < r.length; i += 2) c.lineTo(X(r[i]), Y(r[i + 1])); }
   // ---- full map: scroll to zoom, drag to move, click or press T to teleport to the spot under the cursor
   private mv = { cx: 0, cz: 0, s: 0.5, drag: null as null | { x: number; y: number; cx: number; cz: number }, moved: 0, mx: -1, my: -1, px: 0, pz: 0 };
   private initMap() {
@@ -87,6 +95,7 @@ export class Hud {
     const world = (cx: number, cy: number) => { const r = c.getBoundingClientRect(); return { x: M.cx + (cx - r.left - r.width / 2) / M.s, z: M.cz + (cy - r.top - r.height / 2) / M.s }; };
     c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomMap(e.deltaY < 0 ? 1.25 : 0.8, e.clientX, e.clientY); }, { passive: false });
     c.addEventListener('mousedown', (e) => { if (e.button === 0) { M.drag = { x: e.clientX, y: e.clientY, cx: M.cx, cz: M.cz }; M.moved = 0; } });
+    c.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!this.bigMap) return; const w = world(e.clientX, e.clientY); this.onWaypoint?.(w.x, w.z); });
     addEventListener('mousemove', (e) => {
       M.mx = e.clientX; M.my = e.clientY;
       if (M.drag) { const dx = e.clientX - M.drag.x, dy = e.clientY - M.drag.y; M.moved = Math.max(M.moved, Math.hypot(dx, dy)); M.cx = M.drag.cx - dx / M.s; M.cz = M.drag.cz - dy / M.s; }
@@ -97,7 +106,8 @@ export class Hud {
     });
     addEventListener('keydown', (e) => {
       if (!this.bigMap || (e.target as HTMLElement)?.tagName === 'INPUT') return;
-      if (e.code === 'KeyT' && M.mx >= 0) { this.swallowT = true; const w = world(M.mx, M.my); this.onTeleport?.(w.x, w.z); }
+      if (e.code === 'KeyG' && M.mx >= 0) { const w = world(M.mx, M.my); this.onWaypoint?.(w.x, w.z); }
+      else if (e.code === 'KeyT' && M.mx >= 0) { this.swallowT = true; const w = world(M.mx, M.my); this.onTeleport?.(w.x, w.z); }
       else if (e.code === 'Equal' || e.code === 'NumpadAdd') this.zoomMap(1.5);
       else if (e.code === 'Minus' || e.code === 'NumpadSubtract') this.zoomMap(1 / 1.5);
       else if (e.code === 'Space') { M.cx = M.px; M.cz = M.pz; e.preventDefault(); }
@@ -133,6 +143,8 @@ export class Hud {
         c.save(); c.translate(x, y); c.rotate(a); c.strokeText(l.n, 0, 0); c.fillText(l.n, 0, 0); c.restore();
       }
     }
+    if (this.route) { c.lineJoin = 'round'; c.lineCap = 'round'; c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 8; this.path(c, this.route, X, Y); c.stroke(); c.strokeStyle = '#c04bff'; c.lineWidth = 4.5; this.path(c, this.route, X, Y); c.stroke(); }
+    if (this.waypoint) { const x = X(this.waypoint.x), y = Y(this.waypoint.z); c.fillStyle = '#c04bff'; c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x - 9, y - 16); c.arc(x, y - 18, 9, Math.PI * 0.8, Math.PI * 0.2); c.closePath(); c.fill(); c.stroke(); }
     for (const b of blips) {
       const x = X(b.x), y = Y(b.z); c.fillStyle = b.color; c.strokeStyle = '#000'; c.lineWidth = 2; c.beginPath(); c.arc(x, y, (b.size ?? 5) + 1, 0, Math.PI * 2); c.fill(); c.stroke();
       if (b.label && M.s > 0.25) { c.font = '600 13px system-ui'; c.textAlign = 'left'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.8)'; c.fillStyle = '#fff'; c.strokeText(b.label, x + 10, y); c.fillText(b.label, x + 10, y); }
@@ -144,7 +156,7 @@ export class Hud {
     }
     c.fillStyle = 'rgba(10,12,16,.82)'; c.fillRect(0, 0, VW, 42);
     c.font = '800 17px system-ui'; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#ffd36e'; c.fillText('BROOKLINE', 16, 21);
-    c.font = '13px system-ui'; c.fillStyle = '#dde'; c.fillText('Scroll or + / − to zoom · drag to move · click or press T to teleport to the cursor · Space to centre on you · M to close', 130, 21);
+    c.font = '13px system-ui'; c.fillStyle = '#dde'; c.fillText('Scroll or + / − to zoom · drag to move · click or T to teleport · right-click or G to set a GPS waypoint (again to clear) · Space to centre on you · M to close', 130, 21);
   }
   /** The keys bar along the bottom of the screen, like Ivaan's version. */
   keys(list: [string, string][]) {

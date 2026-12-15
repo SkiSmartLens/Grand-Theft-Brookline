@@ -40,6 +40,7 @@ import { Respray } from './world/respray';
 import { Jobs } from './world/jobs';
 import { Vigilante } from './world/vigilante';
 import { Gangs } from './world/gangs';
+import { Gps } from './world/gps';
 import { Races } from './world/races';
 import { Stunts } from './world/stunts';
 import { Radio } from './core/radio';
@@ -161,7 +162,7 @@ export class Game {
     this.gfx.scene.add(this.player.avatar.root);
     this.chuteG = buildChute(); this.chuteG.visible = false; this.player.avatar.root.add(this.chuteG);
     // people on the pavements, and street cred for driving close to things, like Ivaan's version
-    this.roads = new Roads(this.streamer.streets);
+    this.roads = new Roads(this.streamer.streets); this.gps = new Gps(this.roads);
     this.peds = new Peds({
       phys: this.phys, scene: this.gfx.scene, roads: this.roads, camera: this.gfx.camera,
       groundY: (x, z) => this.standY(x, z), insideBuilding: (x, z) => this.insideBuilding(x, z),
@@ -310,6 +311,10 @@ export class Game {
     };
     h.onFullscreen = () => this.toggleFullscreen();
     h.labels = this.streetLabels();
+    h.onWaypoint = (x, z) => {
+      const w = h.waypoint; if (w && Math.hypot(w.x - x, w.z - z) < Math.max(25, 14 / Math.max(0.05, (h as any).mv.s))) { h.waypoint = null; h.route = null; this.hud.toast('Waypoint cleared.'); return; }
+      h.waypoint = { x, z }; h.route = null; this.gpsT = 0; const s = this.nearestStreet(x, z, 120); this.hud.toast(`Waypoint set${s && this.streetNames[s.s] ? ' on ' + this.streetNames[s.s] : ''}. Follow the purple line.`);
+    };
     h.onTeleport = (x, z) => { const p = this.nearestStreet(x, z, 400) ?? { x, z, dir: 0, s: -1 }; this.teleport(p.x, p.z, Math.PI / 2 - p.dir); h.toggleBig(false); };
     h.onMenuAction = (a) => {
       if (a === 'resume') { this.menu(false); return; }
@@ -436,7 +441,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; vigilante!: Vigilante; gangs!: Gangs; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; vigilante!: Vigilante; gangs!: Gangs; gps!: Gps; private gpsT = 0; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -621,6 +626,7 @@ export class Game {
     for (const id of p.owned) { const sh = ITEM[id]?.data?.safehouse as string | undefined; if (sh && SAFEHOUSES[sh]) blips.push({ x: SAFEHOUSES[sh].x, z: SAFEHOUSES[sh].z, color: '#c58cff', label: SAFEHOUSES[sh].label, size: 6 }); }
     // heading: map rotates so the way we face points up. Forward on foot is (sin yaw, cos yaw); north is -z.
     const yaw = this.car ? this.car.yaw() + Math.PI / 2 : this.cam.footYaw();
+    this.gpsTick(0.1, focus);
     this.hud.drawMap(focus.x, focus.z, Math.PI - yaw, blips);
     this.hud.keys(this.ride
       ? [['E', 'get off at a stop'], ['F', 'jump off'], ['Mouse', 'look around'], ['M', 'map'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
@@ -913,6 +919,13 @@ export class Game {
     this.player.avatar.setWeapon(null);
     if (this.radio.station < 3) this.hud.toast('Radio: ' + this.radio.label + '  (Q changes station)', 'radio');
     this.hud.help(v.heli ? 'The rotor spins up in a few seconds. Space to climb, Shift to descend, W/S forward and back, A/D turn, F get out.' : v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
+  }
+  /** keep the GPS route to the waypoint up to date as you move; clear it when you get there */
+  private gpsTick(dt: number, at: THREE.Vector3) {
+    const h = this.hud, w = h.waypoint; if (!w) return;
+    if (Math.hypot(w.x - at.x, w.z - at.z) < 22) { h.waypoint = null; h.route = null; this.hud.toast('You reached your waypoint.', 'good'); return; }
+    this.gpsT -= dt; if (this.gpsT > 0) return; this.gpsT = 0.8;
+    h.route = this.gps.route(at.x, at.z, w.x, w.z);
   }
   /** a hard hit on a motorbike throws the rider off, still moving the way the bike was going */
   private overTheBars(dv: number) {
