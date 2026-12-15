@@ -9,6 +9,7 @@ import { Input } from './core/input';
 import { Audio } from './core/audio';
 import { loadSettings, Settings, LOD } from './core/settings';
 import { Physics, RAPIER, G, groups } from './physics/physics';
+import { Ragdoll, RagHost } from './npc/ragdoll';
 import { Streamer, ParkedCar } from './world/streamer';
 import { HomeModel, HomeSite } from './world/homes';
 import { virtualLight, lightPool } from './render/lightPool';
@@ -82,7 +83,11 @@ export class Game {
   weapon = 'pistol'; mag: Record<string, number> = {}; reloadT = 0; fireT = 0; aiming = false; scoped = false;
   pickups: Pickup[] = []; streetGrid = new Map<string, StreetPt[]>(); streetNames: string[] = [];
   home = new THREE.Vector3(); homeYaw = 0;
-  private vid = 0; private lastVel = new THREE.Vector3(); private airT = 0; private deadT = 0; private time = 0; private wxT = 200; private incomeT = 60;
+  private vid = 0; private lastVel = new THREE.Vector3(); private airT = 0; private deadT = 0; private prag: Ragdoll | null = null; private deathVel = new THREE.Vector3(); private _rs = new THREE.Vector3();
+  private pragHost: RagHost = {
+    ground: (x, z) => this.groundY(x, z),
+    blocked: (a, b) => { const d = this._rs.set(b.x - a.x, 0, b.z - a.z); const L = d.length(); if (L < 1e-4) return false; d.divideScalar(L); return !!this.phys.ray({ x: a.x, y: Math.max(a.y, b.y) + 0.2, z: a.z }, d, L + 0.15, groups(G.PLAYER, G.WORLD)); },
+  }; private time = 0; private wxT = 200; private incomeT = 60;
   private hudT = 0; private fps = 0; private frames = 0; private fpsT = 0; private pickupT = 0; private helpT = 18; private prevT = performance.now();
   private waitGround = true; private shopWasOpen = false;
 
@@ -550,7 +555,11 @@ export class Game {
     else if (!this.car) {
       this.parachute(P);
       const f = P.feet(); const g = this.streamer.terrain.height(f.x, f.z); const want = P.grounded && Math.abs(f.y - g) < 0.12 ? this.streamer.walkLift(f.x, f.z) : 0;
-      P.lift += (want - P.lift) * Math.min(1, dt * 14); P.render(alpha, dt, this.aiming, -this.cam.pitch);
+      if (P.dead) {
+        // wasted: the body goes limp and falls the way it was moving
+        if (!this.prag) { const v = this.deadT === 0 ? P.vel : this.deathVel; this.prag = new Ragdoll(P.avatar, P.avatar.root, this._rs.set(v.x, Math.max(0.5, v.y * 0.3 + 0.8), v.z), 0.8, 1.5 + Math.random()); }
+        this.prag.step(Math.min(dt, 1 / 30), this.pragHost); this.prag.apply(P.avatar, P.avatar.root);
+      } else { P.lift += (want - P.lift) * Math.min(1, dt * 14); P.render(alpha, dt, this.aiming, -this.cam.pitch); }
     }
     else P.avatar.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, seated: true, bike: !!this.car.bike });
     this.syncRemotes(dt);
@@ -593,7 +602,7 @@ export class Game {
 
     // ---- death
     if (P.dead) {
-      if (this.deadT === 0) { this.hud.dead(true); if (this.car) this.exitCar(true); if (this.ride) this.leaveTrain(false, true); }
+      if (this.deadT === 0) { this.hud.dead(true); if (this.car) { const lv = this.car.body.linvel(); this.deathVel.set(lv.x, lv.y + 2, lv.z); this.exitCar(true); } if (this.ride) this.leaveTrain(false, true); }
       this.deadT += dt; if (this.deadT > 4.5) this.respawn();
     }
 
@@ -1044,7 +1053,7 @@ export class Game {
     }
   }
   private respawn() {
-    const P = this.player; this.deadT = 0; this.hud.dead(false); this.police.clear();
+    const P = this.player; this.deadT = 0; this.prag = null; P.avatar.root.rotation.set(0, 0, 0); this.hud.dead(false); this.police.clear();
     P.dead = false; P.health = 100; P.armor = 0;
     let at: { x: number; z: number; yaw: number } = { x: this.home.x, z: this.home.z, yaw: this.homeYaw };
     for (const id of this.store.profile.owned) { const sh = ITEM[id]?.data?.safehouse as string | undefined; if (sh && SAFEHOUSES[sh]) { const s = this.nearestStreet(SAFEHOUSES[sh].x, SAFEHOUSES[sh].z, 200); if (s) at = { x: s.x, z: s.z, yaw: Math.PI / 2 - s.dir }; } }
