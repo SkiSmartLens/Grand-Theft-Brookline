@@ -5,6 +5,11 @@ import { Profile, applyPurchase, newProfile, ITEM, levelForXp } from '../../shar
 const KEY = 'gtb.profile.v2';
 export type BuyFn = (item: string) => Promise<{ ok: boolean; reason?: string }>;
 
+/** typing "admin" in the shop: endless money and the top level, kept on this device */
+export const ADMIN_MONEY = 999_999_999;
+export const ADMIN_LEVEL = 50;
+const ADMIN_KEY = 'gtb.admin';
+
 export class ProfileStore {
   profile: Profile; online = false; remoteBuy: BuyFn | null = null; remoteEquip: ((slot: string, item: string | null) => void) | null = null;
   private subs: ((p: Profile) => void)[] = [];
@@ -13,7 +18,19 @@ export class ProfileStore {
     this.profile = p && p.owned ? p : newProfile('local-' + Math.random().toString(36).slice(2, 10), name);
   }
   on(f: (p: Profile) => void) { this.subs.push(f); f(this.profile); }
-  set(p: Profile) { this.profile = p; if (!this.online) this.save(); for (const f of this.subs) f(p); }
+  set(p: Profile) {
+    if (this.admin && p.money < ADMIN_MONEY) p = { ...p, money: ADMIN_MONEY }; // spending never runs it down
+    this.profile = p; if (!this.online) this.save(); for (const f of this.subs) f(p);
+  }
+  get admin() { if (this.adminNow) return true; try { return localStorage.getItem(ADMIN_KEY) === '1'; } catch { return false; } }
+  /** endless money and the top level */
+  makeAdmin() {
+    try { localStorage.setItem(ADMIN_KEY, '1'); } catch { /* private mode: still applies for this visit */ }
+    const xp = Math.max(this.profile.xp, (ADMIN_LEVEL - 1) ** 2 * 250);
+    this.adminNow = true;
+    this.set({ ...this.profile, money: ADMIN_MONEY, xp });
+  }
+  private adminNow = false;
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.profile)); } catch { /* private mode */ } }
   get level() { return levelForXp(this.profile.xp); }
   owns(id: string) { return this.profile.owned.includes(id); }

@@ -13,14 +13,33 @@ export class Shop {
   el: HTMLElement; open = false; cat: Category = 'weapons'; private sel: string | null = null; private msgT = 0;
   constructor(public store: ProfileStore, public hooks: ShopHooks) {
     this.el = document.createElement('div'); this.el.id = 'shop'; this.el.className = 'hidden';
-    this.el.innerHTML = `<div class="shop-panel"><header><div class="shop-title">Brookline Supply Co.</div><div class="shop-wallet"><span id="shop-money"></span><span id="shop-level"></span></div><button class="shop-x" title="Close (I or Esc)">✕</button></header>
+    this.el.innerHTML = `<div class="shop-panel"><header><div class="shop-title">Brookline Supply Co.</div><div class="shop-wallet"><span id="shop-money"></span><span id="shop-level"></span></div><input id="shop-code" type="text" maxlength="16" placeholder="Code" autocomplete="off" spellcheck="false"><button class="shop-x" title="Close (I or Esc)">✕</button></header>
       <nav id="shop-tabs"></nav><div class="shop-body"><div id="shop-grid"></div><aside id="shop-detail"></aside></div><footer id="shop-msg">Press I or Esc to close. The game keeps running.</footer></div>`;
     document.body.appendChild(this.el);
     this.el.querySelector('.shop-x')!.addEventListener('click', () => this.toggle(false));
     const tabs = this.el.querySelector('#shop-tabs')!;
     for (const c of CATEGORIES) { const b = document.createElement('button'); b.dataset.cat = c.id; b.innerHTML = `<span>${ICON[c.id]}</span>${c.label}`; b.onclick = () => { this.cat = c.id; this.sel = null; hooks.click(); this.render(); }; tabs.appendChild(b); }
     store.on(() => this.open && this.render());
+    const code = this.el.querySelector('#shop-code') as HTMLInputElement;
+    const tryCode = (t: string) => { if (t.trim().toLowerCase() !== 'admin') return false; this.admin(); code.value = ''; return true; };
+    code.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.code === 'Enter') { if (!tryCode(code.value)) { code.value = ''; this.msg('That code does nothing.'); } } if (e.code === 'Escape') { code.blur(); this.toggle(false); } });
+    code.addEventListener('input', () => tryCode(code.value));
+    addEventListener('keydown', (e) => {
+      if (!this.open || (e.target as HTMLElement)?.tagName === 'INPUT' || e.key.length !== 1) return;
+      this.typed = (this.typed + e.key.toLowerCase()).slice(-5);
+      if (this.typed.endsWith('admi')) this.swallowI = true; // that I is part of the word, not "close the shop"
+      if (this.typed === 'admin') { this.typed = ''; this.admin(); }
+    });
     addEventListener('keydown', (e) => { if (!this.open) return; if (e.code === 'Escape') { this.toggle(false); e.preventDefault(); } if (e.code.startsWith('Digit')) { const i = +e.code.slice(5) - 1; const c = CATEGORIES[i]; if (c) { this.cat = c.id; this.sel = null; this.render(); } } });
+  }
+  /** set when the I key was typed as part of "admin", so the game does not close the shop on it */
+  swallowI = false;
+  private typed = '';
+  private admin() {
+    this.store.makeAdmin();
+    this.hooks.click();
+    this.render();
+    this.msg('Admin on: endless money and level 50. Everything in the shop is unlocked.');
   }
   toggle(v = !this.open) { this.open = v; this.el.classList.toggle('hidden', !v); if (v) { document.exitPointerLock?.(); this.render(); } else this.pv.stop(); }
   private pid(it: Item) { const w = it.data?.weapon as string | undefined; if (w) return w; const m = it.data?.model as string | undefined; return it.cat === 'vehicles' && m ? 'car:' + m : undefined; }

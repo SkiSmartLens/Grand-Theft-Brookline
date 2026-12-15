@@ -1,6 +1,7 @@
 // The game: wires the renderer, streamed world, physics, player, cars, weapons, shop, HUD and
 // multiplayer together and runs the frame loop.
 import * as THREE from 'three';
+import { BikeTricks } from './vehicles/bikeTricks';
 import { inPoly, clamp } from './core/math';
 import { loadTextures, type Slot } from './render/textures';
 import { Gfx, Weather } from './render/renderer';
@@ -84,6 +85,7 @@ export class Game {
   gfx!: Gfx; input!: Input; phys!: Physics; streamer!: Streamer; player!: Player; cam!: CameraRig; weapons!: Weapons;
   audio = new Audio(); store!: ProfileStore; shop!: Shop; hud!: Hud; net!: Net;
   homes: HomeModel[] = []; showcase: Showcase | null = null; regions = new Map<string, Region>();
+  private lastRide: string | null = null; private vT = -9;
   car: Vehicle | null = null; vehicles = new Map<string, Vehicle>(); wrecks: Wreck[] = []; delivered: string | null = null;
   private lobbyT = 0;
   remotes = new Map<string, Remote>(); colliderToRemote = new Map<number, string>(); colliderToVehicle = new Map<number, string>();
@@ -526,6 +528,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
+  private tricks = new BikeTricks(); private trickBanner = false;
   peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; private reps = 0; private trainPay = 0; private fill = new THREE.PointLight(0xffd6a8, 0, 4.5, 2); trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; medic!: Paramedic; events!: StreetEvents; fire!: Firefighter; delivery!: Delivery; private sprayDir = new THREE.Vector3(); private sprayAt = new THREE.Vector3(); gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
@@ -556,7 +559,7 @@ export class Game {
     if (I.hit('Escape') && !this.hud.picking) { if (this.hud.bigMap) this.hud.toggleBig(false); else if (!this.shopWasOpen && !this.shop.open && !this.hud.chatting) this.menu(!this.hud.menuOpen); }
     this.shopWasOpen = this.shop.open;
     if (!this.hud.menuOpen && !this.hud.chatting) {
-      if (I.hit('KeyI')) { this.shop.toggle(); this.audio.click(); }
+      if (I.hit('KeyI')) { if (this.shop.swallowI) this.shop.swallowI = false; else { this.shop.toggle(); this.audio.click(); } }
       if (I.hit('KeyM') && !this.shop.open) this.hud.toggleBig();
       if (I.hit('KeyT')) { if (this.hud.swallowT) this.hud.swallowT = false; else if (!this.shop.open && !this.hud.bigMap) this.hud.toggleBig(true); }
       if (I.hit('KeyO')) this.toggleFullscreen();
@@ -564,7 +567,7 @@ export class Game {
     if (I.enabled) {
       if (I.hit('Enter', 'KeyY')) this.hud.openChat();
       if (I.hit('KeyF')) { if (this.ride) this.leaveTrain(true); else this.car ? this.exitCar() : this.tryEnter(); }
-      if (I.hit('KeyV')) this.carMenu();
+      if (I.hit('KeyV')) this.callCar();
       if (I.hit('KeyJ') && this.car && this.car.T.id === 'taxi') this.jobs.toggle();
       if (I.hit('KeyJ') && this.car && this.car.T.id === 'bike') this.delivery.toggle();
       if (I.hit('KeyJ') && this.car && this.car.T.id === 'police') this.vigilante.toggle();
@@ -615,7 +618,8 @@ export class Game {
       if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.crumple(this.car, dv); this.audio.crash(dv); this.cred.lose(); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car);
         if (this.car?.bike && dv > 11) throwOff = dv; }
       let air = true; for (let i = 0; i < 4; i++) if (this.car.ctrl.wheelIsInContact(i)) air = false;
-      if (air && !this.car.plane && !this.car.heli && !this.stunts.armed) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
+      if (this.car.bike && !this.car.dead) throwOff = Math.max(throwOff, this.bikeTricks(dt, air)); else this.tricks.reset();
+      if (air && !this.car.plane && !this.car.heli && !this.car.bike && !this.stunts.armed) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
       if (!this.waitGround) this.streetCred(dt, air);
       this.audio.engine(true, this.car.rpm, drive.throttle);
       if (throwOff) this.overTheBars(throwOff);
@@ -762,8 +766,8 @@ export class Game {
       : this.car?.plane
       ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car
-      ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Q', 'radio'], ...(this.car.T.id === 'taxi' ? [['J', this.jobs.active ? 'off duty' : 'taxi fares'] as [string, string]] : []), ...(this.car.T.id === 'police' ? [['J', this.vigilante.active ? 'off duty' : 'vigilante calls'] as [string, string]] : []), ...(this.car.T.id === 'ambulance' ? [['J', this.medic.active ? 'off duty' : 'paramedic calls'] as [string, string]] : []), ...(this.car.T.id === 'bike' ? [['J', this.delivery.active ? 'end shift' : 'food delivery'] as [string, string]] : []), ...(this.car.T.id === 'firetruck' ? [['Click', 'water cannon'] as [string, string], ['J', this.fire.active ? 'off duty' : 'firefighter calls'] as [string, string]] : []), ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
-      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['K', 'heal'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'your cars'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
+      ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ...(this.car.bike ? [['Space', 'hop'], ['S in air', 'backflip'], ['W in air', 'frontflip'], ['A D in air', 'spin']] as [string, string][] : [['Space', 'handbrake'] as [string, string]]), ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Q', 'radio'], ...(this.car.T.id === 'taxi' ? [['J', this.jobs.active ? 'off duty' : 'taxi fares'] as [string, string]] : []), ...(this.car.T.id === 'police' ? [['J', this.vigilante.active ? 'off duty' : 'vigilante calls'] as [string, string]] : []), ...(this.car.T.id === 'ambulance' ? [['J', this.medic.active ? 'off duty' : 'paramedic calls'] as [string, string]] : []), ...(this.car.T.id === 'bike' ? [['J', this.delivery.active ? 'end shift' : 'food delivery'] as [string, string]] : []), ...(this.car.T.id === 'firetruck' ? [['Click', 'water cannon'] as [string, string], ['J', this.fire.active ? 'off duty' : 'firefighter calls'] as [string, string]] : []), ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
+      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['K', 'heal'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'bring your car'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
   }
 
   locationName(p: THREE.Vector3) {
@@ -1069,13 +1073,13 @@ export class Game {
   }
   private enterCar(v: Vehicle) {
     this.police?.switched(v.id);
-    const P = this.player; this.car = v; P.inVehicle = true; P.setCollide(false);
+    const P = this.player; this.car = v; P.inVehicle = true; P.setCollide(false); if (!v.remote) this.lastRide = v.id;
     const mods = this.store.carMods(); v.mods = { ...v.mods, engine: mods.engine, turbo: mods.turbo, brakes: mods.brakes, nitro: mods.nitro, armor: mods.armor };
     const s = v.M.seat; P.avatar.root.position.set(s.x, s.y - 0.55 - 0.2, s.z); P.avatar.root.rotation.set(0, Math.PI / 2, 0); (v.bike ? v.bike.root : v.chassis).add(P.avatar.root);
     this.cam.syncFromCar(v.yaw()); this.cam.yaw = v.yaw(); this.cam.pitch = 0.18; this.lastVel.set(0, 0, 0);
     this.player.avatar.setWeapon(null);
     if (this.radio.station < 3) this.hud.toast('Radio: ' + this.radio.label + '  (Q changes station)', 'radio');
-    this.hud.help(v.heli ? 'The rotor spins up in a few seconds. Space to climb, Shift to descend, W/S forward and back, A/D turn, F get out.' : v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
+    this.hud.help(v.heli ? 'The rotor spins up in a few seconds. Space to climb, Shift to descend, W/S forward and back, A/D turn, F get out.' : v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : v.bike ? 'Space hops the bike. In the air hold S to backflip, W to frontflip, A/D to spin. Land on your wheels to get paid. F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
   }
   /** keep the GPS route to the waypoint up to date as you move; clear it when you get there */
   private gpsTick(dt: number, at: THREE.Vector3) {
@@ -1090,6 +1094,26 @@ export class Game {
     this.gpsT -= dt; if (this.gpsT > 0 && !moved && h.route) return; this.gpsT = 0.8;
     if (!w) this.gpsAuto = { x: t.x, z: t.z };
     h.route = this.gps.route(at.x, at.z, t.x, t.z);
+  }
+  /** flips and spins on the motorbike: count them in the air, pay them on a clean landing */
+  private bikeTricks(dt: number, air: boolean): number {
+    const c = this.car!; const q = c.body.rotation(); const av = c.body.angvel();
+    const side = _trSide.set(0, 0, 1).applyQuaternion(q as any); const up = _trUp.set(0, 1, 0).applyQuaternion(q as any);
+    const res = this.tricks.update(dt, air, av.x * side.x + av.y * side.y + av.z * side.z, av.x * up.x + av.y * up.y + av.z * up.z, up.y > 0.5);
+    const live = this.tricks.live();
+    if (live) { this.hud.banner(live, 'race'); this.trickBanner = true; }
+    else if (this.trickBanner && !res) { this.hud.banner(null); this.trickBanner = false; }
+    if (!res) return 0;
+    if (res.bailed) {
+      if (this.trickBanner) { this.hud.banner(null); this.trickBanner = false; }
+      this.hud.toast('Bailed! Land on your wheels to get paid for tricks.', 'bad');
+      return 12;
+    }
+    this.earn('stunt', res.pay); this.audio.click();
+    this.hud.banner(`${res.name.toUpperCase()}  +$${res.pay}`, 'race'); this.trickBanner = true;
+    setTimeout(() => { if (!this.tricks.live()) { this.hud.banner(null); this.trickBanner = false; } }, 2200);
+    this.hud.toast(`${res.name}: +$${res.pay}`, 'good');
+    return 0;
   }
   /** a hard hit on a motorbike throws the rider off, still moving the way the bike was going */
   private overTheBars(dv: number) {
@@ -1138,6 +1162,30 @@ export class Game {
     this.inShopRing = inside;
   }
 
+  /** V: bring the vehicle you last rode (or last called) right next to you. Press V twice to pick another. */
+  callCar() {
+    if (this.car) { this.hud.toast('You are already in it. Get out (F) first to call a different one.'); return; }
+    const again = this.time - this.vT < 2; this.vT = this.time;
+    const mine = [this.lastRide, this.delivered].map((id) => (id ? this.vehicles.get(id) : undefined)).find((v) => v && !v.dead && !v.remote && !v.auto && !this.taken(v));
+    if (!mine || again) { this.carMenu(); return; }
+    this.bringCar(mine);
+    this.hud.toast(`Your ${carLabel(mine.T.id)} is right here. Press V twice to pick a different one.`, 'good');
+  }
+  /** someone else (traffic or another player) is in it */
+  private taken(v: Vehicle) { return v.pilot && v !== this.car; }
+  /** move a vehicle beside the player, facing the way they look, stopped and level */
+  private bringCar(v: Vehicle) {
+    const P = this.player; const big = v.plane || v.heli || v.tank ? 6 : v.bike ? 2.2 : 3.4;
+    const sx = Math.cos(P.yaw), sz = -Math.sin(P.yaw); // the player's right
+    let o = this.openSpot(P.pos.x + sx * big + Math.sin(P.yaw) * 1.5, P.pos.z + sz * big + Math.cos(P.yaw) * 1.5);
+    if (Math.hypot(o.x - P.pos.x, o.z - P.pos.z) > 25) o = { x: P.pos.x + sx * big, z: P.pos.z + sz * big };
+    const y = this.groundY(o.x, o.z) + (v.plane || v.heli ? 0.8 : 0.4); const r = P.yaw - Math.PI / 2;
+    v.body.setTranslation({ x: o.x, y, z: o.z }, true);
+    v.body.setRotation({ x: 0, y: Math.sin(r / 2), z: 0, w: Math.cos(r / 2) }, true);
+    v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    v.settle();
+    this.delivered = v.id;
+  }
   /** V: bring one of your cars, bought or kept in the garage. With just one, it comes straight away. */
   carMenu() {
     if (this.car) { this.hud.toast('Get out of this car first (F).'); return; }
@@ -1160,13 +1208,11 @@ export class Game {
   deliverCar(model: string, color?: string) {
     const P = this.player; if (this.car) { this.hud.toast('Get out of this car first (F).'); return; }
     if (this.delivered) { const old = this.vehicles.get(this.delivered); if (old && old !== this.car) this.removeVehicle(old); }
-    const s = this.nearestStreet(P.pos.x, P.pos.z, 80);
-    let x = P.pos.x + Math.sin(P.yaw) * 5, z = P.pos.z + Math.cos(P.yaw) * 5, rot = P.yaw - Math.PI / 2;
-    if (s) { const hw = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2; const w = model === 'plane' || model === 'heli' ? 0 : model === 'tank' ? hw * 0.3 : hw - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
+    const x = P.pos.x, z = P.pos.z, rot = P.yaw - Math.PI / 2;
     const mods = this.store.carMods(); if (color) mods.paint = undefined;
     const v = new Vehicle(this.phys, typeIndex(model), x, this.groundY(x, z) + 0.3, z, rot, { id: this.newVid(), mods, color });
-    this.addVehicle(v); this.delivered = v.id;
-    this.hud.toast(`Your ${ITEM['v_' + model]?.name ?? carLabel(model)} is parked ${Math.round(Math.hypot(x - P.pos.x, z - P.pos.z))} m away (blue on the map).`, 'good');
+    this.addVehicle(v); this.bringCar(v); this.lastRide = v.id;
+    this.hud.toast(`Your ${ITEM['v_' + model]?.name ?? carLabel(model)} is right here (blue on the map).`, 'good');
   }
 
   // ------------------------------------------------------------------ travel and respawn
@@ -1343,6 +1389,7 @@ export class Game {
 }
 
 const _mugDir = new THREE.Vector3();
+const _trSide = new THREE.Vector3(), _trUp = new THREE.Vector3();
 const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', bike: 'Sport bike', sports: 'Sports coupe', muscle: 'Muscle car', tank: 'Tank', plane: 'Light aircraft', taxi: 'Taxi', heli: 'Helicopter', ambulance: 'Ambulance', armored: 'Cash truck', firetruck: 'Fire engine' };
 function carLabel(id: string) { return LABELS[id] ?? id; }
 function v3(v: THREE.Vector3): [number, number, number] { return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; }

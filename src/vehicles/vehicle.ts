@@ -230,7 +230,7 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) {
       this.ctrl.setWheelSteering(i, i < 2 ? this.steer : this.tank ? -this.steer : 0);
       this.ctrl.setWheelEngineForce(i, driven.includes(i) ? force / driven.length : 0);
-      const hb = inp.handbrake && i >= 2;
+      const hb = inp.handbrake && i >= 2 && !this.bike;
       this.ctrl.setWheelBrake(i, hb ? mass * 0.08 : brakeF);
       const grip = (T.grip / 7) * (this.mods.tires ? 1.18 : 1);
       this.ctrl.setWheelSideFrictionStiffness(i, (hb ? 0.45 : 1.35) * grip);
@@ -242,16 +242,45 @@ export class Vehicle {
     }
     if (this.heli) { this.hover(h, inp, mass); this.ctrl.updateVehicle(h, undefined, groups(G.VEH, G.WORLD | G.VEH | G.PROP), (c) => c.parent() !== this.body); this.rpm = clamp(this.fl.thr, 0, 1); return; }
     if (this.plane) { this.fly(h, inp, mass); this.ctrl.updateVehicle(h, undefined, groups(G.VEH, G.WORLD | G.VEH | G.PROP), (c) => c.parent() !== this.body); this.rpm = clamp(this.fl.thr, 0, 1); return; }
-    if (this.bike) this.balance(h);
+    if (this.bike) { this.balance(h); this.bikeAir(h, inp, mass); }
     // downforce and anti-flip help at speed
     const lv = this.body.linvel();
-    this.body.addForce({ x: 0, y: -Math.abs(v) * mass * 0.04, z: 0 }, true);
+    if (!this.bike || this.ctrl.wheelIsInContact(0) || this.ctrl.wheelIsInContact(2)) this.body.addForce({ x: 0, y: -Math.abs(v) * mass * 0.04, z: 0 }, true); // no downforce on a flying bike
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.rotation() as any);
     if (up.y < 0.3 && Math.hypot(lv.x, lv.z) < 2) { this.flipT = (this.flipT || 0) + h; if (this.flipT > 2.5) this.unflip(); } else this.flipT = 0;
     this.ctrl.updateVehicle(h, undefined, groups(G.VEH, G.WORLD | G.VEH | G.PROP), (c) => c.parent() !== this.body);
     this.rpm = clamp(Math.abs(v) / vmax, 0, 1);
   }
   private flipT = 0;
+  private hopCD = 0; private hbWas = false; private airFor = 0;
+  /** motorbike extras: Space hops the bike off the ground; in the air S pulls a backflip, W pushes a
+   *  frontflip and A/D spin it, so tricks can be done off any ramp, kerb or hop */
+  private bikeAir(h: number, inp: DriveInput, mass: number) {
+    this.hopCD = Math.max(0, this.hopCD - h);
+    let ground = 0; for (let i = 0; i < 4; i++) if (this.ctrl.wheelIsInContact(i)) ground++;
+    const lv = this.body.linvel();
+    const press = this.pilot && inp.handbrake && !this.hbWas; this.hbWas = inp.handbrake;
+    if (this.dead || !this.pilot) return;
+    if (press && ground >= 2 && this.hopCD <= 0) {
+      this.body.setLinvel({ x: lv.x, y: Math.max(lv.y, 0) + 6.6, z: lv.z }, true);
+      this.hopCD = 0.8;
+      return;
+    }
+    if (ground) { this.airFor = 0; return; }
+    this.airFor += h;
+    if (this.airFor < 0.2) return; // bumps and kerbs: only a real jump hands the bike to the rider's flips
+    const q = this.body.rotation();
+    const side = new THREE.Vector3(0, 0, 1).applyQuaternion(q as any); // + about this axis lifts the nose
+    const av = this.body.angvel(); const a = new THREE.Vector3(av.x, av.y, av.z);
+    const pitchIn = inp.brake - inp.throttle; const k = Math.min(1, h * 9);
+    const ps = a.dot(side);
+    if (pitchIn) a.addScaledVector(side, (pitchIn * 7 - ps) * k);
+    else a.addScaledVector(side, -ps * Math.min(1, h * 0.6)); // let a flip carry on, but slow it a little
+    const upAx = new THREE.Vector3(0, 1, 0).applyQuaternion(q as any); const ys = a.dot(upAx); // spin about the bike's own up
+    if (Math.abs(inp.steer) > 0.01) a.addScaledVector(upAx, (-inp.steer * 5.5 - ys) * k);
+    this.body.setAngvel(a, true);
+    void mass;
+  }
   /** a motorbike's physics body is a narrow four-wheeler: hold it upright (the leaning is only drawn) and
    *  tip it over once it is wrecked or nobody is riding it and it has stopped */
   private balance(h: number) {
@@ -413,6 +442,8 @@ export class Vehicle {
   }
 
   /** before physics: remember the previous pose for interpolation */
+  /** jump straight to the body's pose with no blend from the old one (after moving it by hand) */
+  settle() { this.snap(); this.snap(); this.group.position.copy(this.cur.p); this.group.quaternion.copy(this.cur.q); }
   snap() { this.prev.p.copy(this.cur.p); this.prev.q.copy(this.cur.q); const t = this.body.translation(), q = this.body.rotation(); this.cur.p.set(t.x, t.y, t.z); this.cur.q.set(q.x, q.y, q.z, q.w); }
 
   /** after physics: place the meshes */

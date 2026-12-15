@@ -82,7 +82,7 @@ export const ITEMS: Item[] = [
   { id: 'v_wagon', name: 'Volvo-ish wagon', cat: 'vehicles', price: 14000, desc: 'Prefer stickers on the bumper.', data: { model: 'wagon' } },
   { id: 'v_suv', name: 'Luxury SUV', cat: 'vehicles', price: 26000, desc: 'Chestnut Hill school-run spec.', level: 2, data: { model: 'suv' } },
   { id: 'v_pickup', name: 'Pickup truck', cat: 'vehicles', price: 22000, desc: 'Landscaper approved.', level: 2, data: { model: 'pickup' } },
-  { id: 'v_bike', name: 'Sport bike', cat: 'vehicles', price: 9000, desc: 'A 1000 cc sport bike that leans into corners and threads through traffic. Hit something hard and you go over the bars.', data: { model: 'bike' } },
+  { id: 'v_bike', name: 'Sport bike', cat: 'vehicles', price: 7500, level: 1, desc: 'A 1000 cc sport bike that leans into corners and threads through traffic. Space hops it; in the air hold S to backflip, W to frontflip, A/D to spin, and land on your wheels for cash. Hit something hard and you go over the bars.', data: { model: 'bike' } },
   { id: 'v_ambulance', name: 'Ambulance', cat: 'vehicles', price: 6500, desc: 'A box ambulance with flashing lights and a siren (H). Press J inside it to take paramedic calls: pick up injured people and rush them to Longwood Emergency.', data: { model: 'ambulance' } },
   { id: 'v_firetruck', name: 'Fire Engine', cat: 'vehicles', price: 9000, desc: 'A fire engine with a deck gun on the roof: hold Click to spray water. Press J inside it to take firefighter calls and put out fires around town.', data: { model: 'firetruck' } },
   { id: 'v_sports', name: 'Sports coupe', cat: 'vehicles', price: 58000, desc: '0-60 before the light changes.', level: 4, data: { model: 'sports' } },
