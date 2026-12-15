@@ -39,6 +39,7 @@ import { Trolleys, Train } from './world/trolleys';
 import { Respray } from './world/respray';
 import { Jobs } from './world/jobs';
 import { Races } from './world/races';
+import { Stunts } from './world/stunts';
 import { Radio } from './core/radio';
 import { Exports } from './world/exports';
 
@@ -222,6 +223,16 @@ export class Game {
       pay: (n) => this.earn('delivery', n), toast: (t, k) => this.hud.toast(t, k), help: (t) => this.hud.help(t), big: (t, k) => this.hud.banner(t, k),
       beep: (hi) => this.audio.beep(hi), cash: () => {},
     });
+    this.stunts = new Stunts({
+      scene: this.gfx.scene, phys: this.phys, roads: this.roads, home: START, groundY: (x, z) => this.groundY(x, z),
+      clearParking: (x, z, r) => { this.streamer.noParking.push({ x, z, r }); for (const c of this.streamer.parkedNear(x, z, r)) this.streamer.take(c); this.streamer.markDirty(); },
+      car: () => {
+        const c = this.car; if (!c || c.plane || c.heli || c.tank) return null; let air = true; for (let i = 0; i < 4; i++) if (c.ctrl.wheelIsInContact(i)) air = false;
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.group.quaternion);
+        return { pos: c.pos(), fwd: new THREE.Vector3(1, 0, 0).applyQuaternion(c.group.quaternion), speed: c.speed(), air, upright: up.y > 0.55, dead: !!c.dead };
+      },
+      pay: (n) => this.earn('stunt', n), toast: (t, k) => this.hud.toast(t, k), big: (t, k) => this.hud.banner(t, k),
+    });
     this.cred = new Cred(this.hud, (amt, n) => { this.earn('stunt', amt); this.hud.toast(`Combo x${n}: +$${amt}`, 'good'); });
     this.store.on((p) => {
       this.player.avatar.dress(lookFromEquip(p.equip));
@@ -385,7 +396,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; races!: Races; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; races!: Races; stunts!: Stunts; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -465,7 +476,7 @@ export class Game {
       const dv = v.distanceTo(this.lastVel); this.prevCarVel.copy(this.lastVel); this.lastVel.copy(v);
       if (dv > 7 && !this.waitGround) { { const cp = this.car.body.translation(); const pv = this.prevCarVel; const sp = pv.length(); if (sp > 1) { const dir = pv.clone().divideScalar(sp); const hit = this.phys.ray({ x: cp.x, y: cp.y + 0.6, z: cp.z }, dir, 5, groups(G.WORLD, G.WORLD), this.car.body); if (hit) this.demo.ram(hit.collider, new THREE.Vector3(hit.p.x, hit.p.y, hit.p.z), dv, this.car.body.mass()); } } this.car.damage((dv - 7) * 3.2); this.audio.crash(dv); this.cred.lose(); if (dv > 22) this.hurtMe((dv - 22) * 4); this.carCheck(this.car); }
       let air = true; for (let i = 0; i < 4; i++) if (this.car.ctrl.wheelIsInContact(i)) air = false;
-      if (air) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
+      if (air && !this.car.plane && !this.car.heli && !this.stunts.armed) this.airT += dt; else { if (this.airT > 1.1) { const amt = Math.round(this.airT * 60); this.earn('stunt', amt); this.hud.toast(`Stunt jump: ${this.airT.toFixed(1)} s in the air, +$${amt}`, 'good'); } this.airT = 0; }
       if (!this.waitGround) this.streetCred(dt, air);
       this.audio.engine(true, this.car.rpm, drive.throttle);
     } else this.audio.engine(false);
@@ -496,7 +507,7 @@ export class Game {
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt); this.shopTick(dt, U.time.value);
-    this.respray?.update(dt); this.jobs.update(dt); this.races.update(dt); this.exports.update(dt); this.radio.update(!!this.car && !P.dead);
+    this.respray?.update(dt); this.jobs.update(dt); this.races.update(dt); this.stunts.update(dt); this.exports.update(dt); this.radio.update(!!this.car && !P.dead);
     this.trolleys?.update(dt, this.car ? this.car.pos() : P.pos, this.gfx.camera.position, this.ride?.T ?? null);
     if (!this.ride && !this.car && !P.dead && this.trolleys && !this.robbery.inside) this.trainStop(I.enabled && I.hit('KeyE'));
 
@@ -547,6 +558,7 @@ export class Game {
     // police: flashing red and blue while the chase is on
     if (this.respray) blips.push({ x: this.respray.at.x, z: this.respray.at.z, color: '#4fb4ff', label: "Sudsy's respray", size: 6 });
     blips.push({ x: this.exports.at.x, z: this.exports.at.z, color: '#46d0ff', label: 'Export yard', size: 6 });
+    for (const r of this.stunts.blips()) blips.push({ x: r.x, z: r.z, color: r.done ? '#9a6a3a' : '#ff9a2e', label: 'Stunt jump', size: 4 });
     for (const r of this.races.blips()) blips.push({ x: r.x, z: r.z, color: r.next ? '#ffffff' : '#ff4fd8', label: r.label || undefined, size: r.next ? 7 : 5 });
     { const j = this.jobs.blip(); if (j) blips.push({ x: j.x, z: j.z, color: '#ffc83a', label: this.jobs.stage === 'ride' ? `Drop-off (${Math.ceil(this.jobs.left)} s)` : 'Fare', size: 7 }); }
     if (this.trolleys) for (const t of this.trolleys.blips()) blips.push({ x: t.x, z: t.z, color: '#00a651', size: 5 });
