@@ -37,6 +37,7 @@ import { Police } from './npc/police';
 import { Robbery } from './world/robbery';
 import { Trolleys, Train } from './world/trolleys';
 import { Respray } from './world/respray';
+import { Garage, GARAGE_MAX } from './world/garage';
 import { Jobs } from './world/jobs';
 import { Vigilante } from './world/vigilante';
 import { Gangs } from './world/gangs';
@@ -51,6 +52,8 @@ import { buildChute } from './player/parachute';
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
 const IDLE: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: true, nitro: false };
+/** the carport in the Centre Street lot: centre and the way its open front faces */
+const GARAGE_PAD = { x: 5137.4, z: 1586.4, yaw: Math.atan2(-5, 6.9) };
 const SAFEHOUSES: Record<string, { label: string; x: number; z: number }> = {
   village: { label: 'Brookline Village safehouse', x: 5492.1, z: 2625.5 },
   coolidge: { label: 'Coolidge Corner loft', x: 5281.3, z: 1599.2 },
@@ -148,6 +151,15 @@ export class Game {
       money: () => this.store.profile.money, pay: (n) => this.store.earnLocal(n, 0), clearWanted: () => this.police.clear(),
       toast: (t, k) => this.hud.toast(t, k), big: (a, b) => { this.hud.toast(`${a}  ${b}`, 'good'); this.audio.cash(); }, help: (t) => this.hud.help(t), sound: () => this.audio.click(),
     }, { x: 4781.6, z: 2770.0, front: [4784.6, 2763.2] });
+
+    // your garage: a carport in the Centre Street lot where you keep the cars you like
+    this.garage = new Garage({
+      phys: this.phys, scene: this.gfx.scene, height: (x, z) => this.streamer.terrain.height(x, z),
+      car: () => { const c = this.car; if (!c || c.dead) return null; return { pos: c.pos(), speed: c.speed(), type: c.T.id, color: c.color, name: carLabel(c.T.id), air: c.T.id === 'plane' || c.T.id === 'heli', kept: c.id === this.delivered }; },
+      wanted: () => this.police.level, night: () => this.gfx.nightness, pressed: (c) => this.input.hit(c),
+      store: () => { const c = this.car; if (!c) return; this.exitCar(); this.removeVehicle(c); },
+      toast: (t, k) => this.hud.toast(t, k), help: (t) => this.hud.help(t), sound: () => this.audio.click(),
+    }, GARAGE_PAD);
 
     // stream the neighbourhood before dropping the player in
     const focus = this.home.clone();
@@ -441,7 +453,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; vigilante!: Vigilante; gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -461,14 +473,14 @@ export class Game {
     this.input.endFrame();
   }
 
-  private uiOpen() { return this.shop.open || this.hud.menuOpen || this.hud.chatting || this.hud.bigMap; }
+  private uiOpen() { return this.hud.picking || this.shop.open || this.hud.menuOpen || this.hud.chatting || this.hud.bigMap; }
 
   private tick(dt: number) {
     const I = this.input; const P = this.player;
     I.enabled = !this.uiOpen();
 
     // ---- one-shot keys
-    if (I.hit('Escape')) { if (this.hud.bigMap) this.hud.toggleBig(false); else if (!this.shopWasOpen && !this.shop.open && !this.hud.chatting) this.menu(!this.hud.menuOpen); }
+    if (I.hit('Escape') && !this.hud.picking) { if (this.hud.bigMap) this.hud.toggleBig(false); else if (!this.shopWasOpen && !this.shop.open && !this.hud.chatting) this.menu(!this.hud.menuOpen); }
     this.shopWasOpen = this.shop.open;
     if (!this.hud.menuOpen && !this.hud.chatting) {
       if (I.hit('KeyI')) { this.shop.toggle(); this.audio.click(); }
@@ -479,7 +491,7 @@ export class Game {
     if (I.enabled) {
       if (I.hit('Enter', 'KeyY')) this.hud.openChat();
       if (I.hit('KeyF')) { if (this.ride) this.leaveTrain(true); else this.car ? this.exitCar() : this.tryEnter(); }
-      if (I.hit('KeyV')) { const own = this.store.profile.owned.find((id) => id.startsWith('v_') && id === this.store.profile.equip.vehicle) ?? this.store.profile.owned.find((id) => id.startsWith('v_')); if (own) this.deliverCar(ITEM[own].data!.model as string); else this.hud.toast('You do not own a car yet. Buy one in the shop (I), or press F next to a parked car.'); }
+      if (I.hit('KeyV')) this.carMenu();
       if (I.hit('KeyJ') && this.car && this.car.T.id === 'taxi') this.jobs.toggle();
       if (I.hit('KeyJ') && this.car && this.car.T.id === 'police') this.vigilante.toggle();
       if (I.hit('KeyQ') && this.car) this.hud.toast('Radio: ' + this.radio.next(), 'radio');
@@ -562,7 +574,7 @@ export class Game {
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt); this.shopTick(dt, U.time.value);
-    this.respray?.update(dt); this.jobs.update(dt); this.vigilante.update(dt); this.gangs.update(dt); this.races.update(dt); this.stunts.update(dt); this.armored.update(dt); this.exports.update(dt); this.radio.update(!!this.car && !P.dead);
+    this.respray?.update(dt); if (!this.ride) this.garage.update(); this.jobs.update(dt); this.vigilante.update(dt); this.gangs.update(dt); this.races.update(dt); this.stunts.update(dt); this.armored.update(dt); this.exports.update(dt); this.radio.update(!!this.car && !P.dead);
     this.trolleys?.update(dt, this.car ? this.car.pos() : P.pos, this.gfx.camera.position, this.ride?.T ?? null);
     if (!this.ride && !this.car && !P.dead && this.trolleys && !this.robbery.inside) this.trainStop(I.enabled && I.hit('KeyE'));
 
@@ -611,6 +623,7 @@ export class Game {
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
     for (const v of this.vehicles.values()) if (!v.remote && v !== this.car && !v.auto) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
     // police: flashing red and blue while the chase is on
+    blips.push({ x: this.garage.at.x, z: this.garage.at.z, color: '#f2f0e6', label: 'Your garage', size: 6 });
     if (this.respray) blips.push({ x: this.respray.at.x, z: this.respray.at.z, color: '#4fb4ff', label: "Sudsy's respray", size: 6 });
     blips.push({ x: this.exports.at.x, z: this.exports.at.z, color: '#46d0ff', label: 'Export yard', size: 6 });
     { const a = this.armored.blip(); if (a) blips.push({ x: a.x, z: a.z, color: '#e8b53a', label: 'Cash truck', size: 7 }); }
@@ -636,7 +649,7 @@ export class Game {
       ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car
       ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Q', 'radio'], ...(this.car.T.id === 'taxi' ? [['J', this.jobs.active ? 'off duty' : 'taxi fares'] as [string, string]] : []), ...(this.car.T.id === 'police' ? [['J', this.vigilante.active ? 'off duty' : 'vigilante calls'] as [string, string]] : []), ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
-      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'your car'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
+      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'your cars'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
   }
 
   locationName(p: THREE.Vector3) {
@@ -981,16 +994,35 @@ export class Game {
     this.inShopRing = inside;
   }
 
-  deliverCar(model: string) {
+  /** V: bring one of your cars, bought or kept in the garage. With just one, it comes straight away. */
+  carMenu() {
+    if (this.car) { this.hud.toast('Get out of this car first (F).'); return; }
+    const p = this.store.profile; const eq = p.equip.vehicle;
+    const bought = p.owned.filter((id) => id.startsWith('v_') && ITEM[id]?.data?.model).sort((a, b) => (a === eq ? -1 : b === eq ? 1 : 0));
+    const kept = this.garage.cars;
+    if (!bought.length && !kept.length) { this.hud.toast('You have no cars yet. Buy one in the shop (I), or take any car (F) and keep it in your garage (white on the map).'); return; }
+    if (bought.length + kept.length === 1) { if (bought.length) this.deliverCar(ITEM[bought[0]].data!.model as string); else this.deliverCar(kept[0].type, kept[0].color); return; }
+    const items = [
+      ...bought.map((id) => ({ label: ITEM[id].name, sub: 'bought' })),
+      ...kept.map((c) => ({ label: c.name, sub: 'in your garage', swatch: c.color, del: 'Scrap' })),
+    ];
+    this.hud.pick(`Your cars (${kept.length}/${GARAGE_MAX} in the garage)`, items, (i) => {
+      if (i < bought.length) this.deliverCar(ITEM[bought[i]].data!.model as string);
+      else { const c = kept[i - bought.length]; this.deliverCar(c.type, c.color); }
+    }, (i) => {
+      const c = kept[i - bought.length]; if (!c) return; this.garage.scrap(i - bought.length); this.hud.toast(`You scrapped the ${c.name}.`);
+    });
+  }
+  deliverCar(model: string, color?: string) {
     const P = this.player; if (this.car) { this.hud.toast('Get out of this car first (F).'); return; }
     if (this.delivered) { const old = this.vehicles.get(this.delivered); if (old && old !== this.car) this.removeVehicle(old); }
     const s = this.nearestStreet(P.pos.x, P.pos.z, 80);
     let x = P.pos.x + Math.sin(P.yaw) * 5, z = P.pos.z + Math.cos(P.yaw) * 5, rot = P.yaw - Math.PI / 2;
     if (s) { const hw = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2; const w = model === 'plane' || model === 'heli' ? 0 : model === 'tank' ? hw * 0.3 : hw - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
-    const mods = this.store.carMods();
-    const v = new Vehicle(this.phys, typeIndex(model), x, this.groundY(x, z) + 0.3, z, rot, { id: this.newVid(), mods });
+    const mods = this.store.carMods(); if (color) mods.paint = undefined;
+    const v = new Vehicle(this.phys, typeIndex(model), x, this.groundY(x, z) + 0.3, z, rot, { id: this.newVid(), mods, color });
     this.addVehicle(v); this.delivered = v.id;
-    this.hud.toast(`Your ${ITEM['v_' + model]?.name ?? model} is parked ${Math.round(Math.hypot(x - P.pos.x, z - P.pos.z))} m away (blue on the map).`, 'good');
+    this.hud.toast(`Your ${ITEM['v_' + model]?.name ?? carLabel(model)} is parked ${Math.round(Math.hypot(x - P.pos.x, z - P.pos.z))} m away (blue on the map).`, 'good');
   }
 
   // ------------------------------------------------------------------ travel and respawn

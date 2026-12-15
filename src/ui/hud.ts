@@ -120,6 +120,34 @@ export class Hud {
     M.s = Math.min(8, Math.max(0.06, M.s * f));
     M.cx = wx - (sx - r.left - r.width / 2) / M.s; M.cz = wz - (sy - r.top - r.height / 2) / M.s;
   }
+  /** a small list to choose from with a click or a number key; Esc closes it. `del` adds a remove button to a row. */
+  picking = false; private pickEl: HTMLDivElement | null = null; private pickKey: ((e: KeyboardEvent) => void) | null = null;
+  pick(title: string, items: { label: string; sub?: string; swatch?: string; del?: string }[], onPick: (i: number) => void, onDel?: (i: number) => void) {
+    this.closePick();
+    const d = document.createElement('div'); d.id = 'hud-pick';
+    const h = document.createElement('div'); h.className = 'pick-title'; h.textContent = title; d.appendChild(h);
+    items.forEach((it, i) => {
+      const r = document.createElement('div'); r.className = 'pick-row';
+      const k = document.createElement('span'); k.className = 'pick-key'; k.textContent = i < 9 ? String(i + 1) : ''; r.appendChild(k);
+      if (it.swatch) { const sw = document.createElement('span'); sw.className = 'pick-sw'; sw.style.background = it.swatch; r.appendChild(sw); }
+      const t = document.createElement('span'); t.className = 'pick-label'; t.textContent = it.label; r.appendChild(t);
+      if (it.sub) { const u = document.createElement('span'); u.className = 'pick-sub'; u.textContent = it.sub; r.appendChild(u); }
+      if (it.del && onDel) { const b = document.createElement('button'); b.className = 'pick-del'; b.textContent = it.del; b.onclick = (e) => { e.stopPropagation(); this.closePick(); onDel(i); }; r.appendChild(b); }
+      r.onclick = () => { this.closePick(); onPick(i); };
+      d.appendChild(r);
+    });
+    const f = document.createElement('div'); f.className = 'pick-foot'; f.textContent = 'Click or press a number · Esc to close'; d.appendChild(f);
+    this.el.appendChild(d); this.pickEl = d; this.picking = true; document.exitPointerLock?.();
+    this.pickKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') { e.preventDefault(); this.closePick(); return; }
+      const n = /^Digit([1-9])$/.exec(e.code); if (n) { const i = +n[1] - 1; if (i < items.length) { e.preventDefault(); this.closePick(); onPick(i); } }
+    };
+    window.addEventListener('keydown', this.pickKey, true);
+  }
+  closePick() {
+    if (this.pickKey) window.removeEventListener('keydown', this.pickKey, true); this.pickKey = null;
+    this.pickEl?.remove(); this.pickEl = null; if (this.picking) setTimeout(() => { this.picking = false; }, 0);
+  }
   toggleBig(v = !this.bigMap) {
     this.bigMap = v; this.big.classList.toggle('hidden', !v);
     if (v) { document.exitPointerLock?.(); const M = this.mv; M.cx = M.px; M.cz = M.pz; M.s = Math.min(innerWidth, innerHeight) / 1400; }
