@@ -35,6 +35,8 @@ export interface PedHost {
   gunModel?(): THREE.Object3D | null;
   /** who gang members shoot at once they are angry */
   gangTarget?(): { pos: THREE.Vector3; inCar: boolean; shoot: boolean } | null;
+  /** whether a spot is on a tram track bed, which people keep off */
+  onTracks?(x: number, z: number): boolean;
 }
 
 const TOPS = [0x3b5f8a, 0x8a2f2f, 0x2f6b45, 0xd8d2c4, 0x23262b, 0x6d4c8a, 0xc98a2e, 0x7d8a96, 0xa8434f, 0x2d4f6b, 0xe0c15a, 0x4b5a3a, 0xf0eee8, 0x9a6a4a];
@@ -169,6 +171,7 @@ export class Peds {
       const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1, side: 1 | -1 = Math.random() < 0.5 ? 1 : -1; const u = R(2, e.len - 2);
       let off = this.sidewalk(e.hw) * side; this.at(ei, u, dir, off, _v);
       if (this.H.insideBuilding(_v.x, _v.z)) { off = (e.hw + 0.6) * side; this.at(ei, u, dir, off, _v); if (this.H.insideBuilding(_v.x, _v.z)) continue; }
+      if (this.H.onTracks?.(_v.x, _v.z)) continue; // the tram reservation in the middle of Beacon Street is no pavement
       const d = Math.hypot(_v.x - cx, _v.z - cz); if (d < 14) continue;
       // don't pop into view right in front of the camera (except while the street first fills up)
       if (d < 70 && this.time > 6) { _w.copy(_v).setY(this.H.groundY(_v.x, _v.z) + 1); const c = _w.project(this.H.camera); if (c.z < 1 && Math.abs(c.x) < 1.1 && Math.abs(c.y) < 1.1) continue; }
@@ -441,6 +444,9 @@ export class Peds {
           p.u += p.dir * p.spd * dt;
           if (p.u > e.len || p.u < 0) this.nextEdge(p);
           const look = p.u + p.dir * 2.2; this.at(p.edge, look, p.dir, p.off * p.side, _v);
+          if (this.H.onTracks && Math.random() < dt * 3 && this.H.onTracks(_v.x, _v.z)) { // the pavement here is the tram bed: use the other side of the street
+            this.at(p.edge, look, p.dir, -p.off * p.side, _w); if (!this.H.onTracks(_w.x, _w.z)) { p.side = (p.side === 1 ? -1 : 1); _v.copy(_w); }
+          }
           const want = Math.atan2(_v.x - p.pos.x, _v.z - p.pos.z); p.yaw += angDiff(want, p.yaw) * Math.min(1, dt * 5);
           const ok = this.move(p, Math.sin(p.yaw) * p.spd * dt, Math.cos(p.yaw) * p.spd * dt);
           if (!ok) { p.dir = (p.dir === 1 ? -1 : 1); p.yaw += Math.PI; }

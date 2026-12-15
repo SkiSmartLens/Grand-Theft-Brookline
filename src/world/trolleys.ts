@@ -326,6 +326,27 @@ export class Trolleys {
     }
   }
 
+  private segGrid: Map<string, number[]> | null = null;
+  /** whether a spot is on the track bed (within r of a rail centre line): people keep off it */
+  onTracks(x: number, z: number, r = 2.4) {
+    if (!this.segGrid) {
+      const G = new Map<string, number[]>();
+      for (const P of this.paths) for (let i = 1; i < P.pts.length; i++) {
+        const [ax, az] = P.pts[i - 1], [bx, bz] = P.pts[i];
+        const x0 = Math.floor((Math.min(ax, bx) - 4) / 16), x1 = Math.floor((Math.max(ax, bx) + 4) / 16), z0 = Math.floor((Math.min(az, bz) - 4) / 16), z1 = Math.floor((Math.max(az, bz) + 4) / 16);
+        for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) { const k = cx + ',' + cz; let l = G.get(k); if (!l) G.set(k, l = []); l.push(ax, az, bx, bz); }
+      }
+      this.segGrid = G;
+    }
+    const l = this.segGrid.get(Math.floor(x / 16) + ',' + Math.floor(z / 16)); if (!l) return false;
+    for (let i = 0; i < l.length; i += 4) {
+      const ax = l[i], az = l[i + 1], dx = l[i + 2] - ax, dz = l[i + 3] - az; const L = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L)); const ex = ax + dx * t - x, ez = az + dz * t - z;
+      if (ex * ex + ez * ez < r * r) return true;
+    }
+    return false;
+  }
+
   /** the train whose side the player is standing beside, if any */
   beside(p: THREE.Vector3, r = 3.4): { T: Train; sec: number } | null {
     let best: { T: Train; sec: number } | null = null, bd = r;

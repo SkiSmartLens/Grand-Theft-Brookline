@@ -198,6 +198,7 @@ export class Game {
       onMug: (at) => { this.police?.crime('robSeen', at); this.hud.toast('Mugging: the wallet is on the ground. Grab it before the police show up.', 'good'); },
       copTarget: () => { const P = this.player; if (!this.police || this.police.level === 0 || P.dead || this.bustedT > 0 || this.robbery?.inside) return null; return { pos: this.car ? this.car.pos() : P.feet(), inCar: !!this.car, shoot: this.police.level >= 2 }; },
       copShoot: (from, to, hit) => this.copShot(from, to, hit),
+      onTracks: (x, z) => this.trolleys?.onTracks(x, z) ?? false,
       gunModel: () => weaponModel('pistol'),
       gangTarget: () => { const P = this.player; if (P.dead || this.bustedT > 0 || this.robbery?.inside) return null; return { pos: this.car ? this.car.pos() : P.feet(), inCar: !!this.car, shoot: true }; },
     });
