@@ -39,6 +39,7 @@ import { Trolleys, Train } from './world/trolleys';
 import { Respray } from './world/respray';
 import { Jobs } from './world/jobs';
 import { Radio } from './core/radio';
+import { Exports } from './world/exports';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -197,6 +198,13 @@ export class Game {
       buy: (cost, heal) => { const P = this.player; if (this.store.profile.money < cost) return 'money'; if (P.health >= 100) return 'full'; this.store.earnLocal(-cost, 0); P.health = Math.min(100, P.health + heal); this.audio.cash(); return 'ok'; },
     });
     this.radio = new Radio(this.audio);
+    // the export yard off Harvard Street: bring the cars on the buyer's list
+    { const x = 5283.9, z = 2370.1; this.streamer.clearings.push({ x, z, r: 18 }); { const n = { x: x - 0.685 * 16, z: z - 0.728 * 16, r: 10 }; this.streamer.noParking.push(n); for (const c of this.streamer.parkedNear(n.x, n.z, n.r)) this.streamer.take(c); } this.streamer.markDirty(); this.exports = new Exports({
+      scene: this.gfx.scene, phys: this.phys,
+      car: () => { const c = this.car; if (!c || c.dead) return null; return { id: c.id, type: c.T.id, name: carLabel(c.T.id), pos: c.pos(), speed: c.speed(), health: c.health, mine: c.id === this.delivered }; },
+      take: () => { const c = this.car; if (!c) return; this.exitCar(); this.removeVehicle(c); },
+      pay: (n) => this.earn('delivery', n), toast: (t, k) => this.hud.toast(t, k), help: (t) => this.hud.help(t),
+    }, new THREE.Vector3(x, this.streamer.terrain.height(x, z), z), -2.38, (id) => carLabel(id)); }
     // taxi jobs: J in a Brookline Cab
     this.jobs = new Jobs({
       scene: this.gfx.scene, roads: this.roads, groundY: (x, z) => this.groundY(x, z),
@@ -368,7 +376,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; radio!: Radio; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; jobs!: Jobs; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -479,7 +487,7 @@ export class Game {
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt); this.shopTick(dt, U.time.value);
-    this.respray?.update(dt); this.jobs.update(dt); this.radio.update(!!this.car && !P.dead);
+    this.respray?.update(dt); this.jobs.update(dt); this.exports.update(dt); this.radio.update(!!this.car && !P.dead);
     this.trolleys?.update(dt, this.car ? this.car.pos() : P.pos, this.gfx.camera.position, this.ride?.T ?? null);
     if (!this.ride && !this.car && !P.dead && this.trolleys && !this.robbery.inside) this.trainStop(I.enabled && I.hit('KeyE'));
 
@@ -529,6 +537,7 @@ export class Game {
     for (const v of this.vehicles.values()) if (!v.remote && v !== this.car && !v.auto) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
     // police: flashing red and blue while the chase is on
     if (this.respray) blips.push({ x: this.respray.at.x, z: this.respray.at.z, color: '#4fb4ff', label: "Sudsy's respray", size: 6 });
+    blips.push({ x: this.exports.at.x, z: this.exports.at.z, color: '#46d0ff', label: 'Export yard', size: 6 });
     { const j = this.jobs.blip(); if (j) blips.push({ x: j.x, z: j.z, color: '#ffc83a', label: this.jobs.stage === 'ride' ? `Drop-off (${Math.ceil(this.jobs.left)} s)` : 'Fare', size: 7 }); }
     if (this.trolleys) for (const t of this.trolleys.blips()) blips.push({ x: t.x, z: t.z, color: '#00a651', size: 5 });
     for (const a of this.robbery.blips().atms) blips.push({ x: a.x, z: a.z, color: '#3fe07a', size: 3 });

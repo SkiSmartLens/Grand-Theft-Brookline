@@ -71,6 +71,10 @@ export class Streamer {
   lod = { tree: 300, treeShadow: 110, car: 180, farCar: 600 };
   private dirty = true;
   markDirty() { this.dirty = true; }
+  /** round patches (x, z, radius) kept free of trees, e.g. a yard the game adds */
+  clearings: { x: number; z: number; r: number }[] = [];
+  /** round patches kept free of parked cars, e.g. in front of a gate */
+  noParking: { x: number; z: number; r: number }[] = [];
   homes: number[][] = [];
   /** [x, z, radius]: area that gets modelled window frames, sills and storefronts */
   detail: number[] | null = null;
@@ -219,6 +223,7 @@ export class Streamer {
       const tr = D.iTree as Float32Array;
       for (let i = 0; i < tr.length; i += 6) {
         const x = tr[i], y = tr[i + 1], z = tr[i + 2], r = tr[i + 3], s = Math.max(0.5, tr[i + 4]), k = tr[i + 5];
+        if (this.clearings.length && this.clearings.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r)) continue;
         const d2 = (x - focus.x) ** 2 + (z - focus.z) ** 2;
         if (d2 < NEAR) { const v = k >= 1 ? 3 : Math.floor(hash(x + z * 7.1) * 3); const sh = d2 < SH ? '' : 'n'; this.pools['trunk' + sh + v].push(x, y - 0.1, z, r, s); this.pools['leaf' + sh + v].push(x, y - 0.1, z, r, s); }
         else this.pools.farTree.push(x, y, z, r, s);
@@ -304,7 +309,7 @@ export class Streamer {
     if (d.fPos?.length) { const f = this.mesh(d.fPos, d.fNrm, this.mats.fence, { aKind: [d.fKind, 1], aUv: [d.fUv, 2] }); f.castShadow = true; G.add(f); }
     t.data = d;
     const cars = d.iCar as Float32Array;
-    for (let i = 0; i < cars.length; i += 6) { const v = cars[i + 5]; const { type, color } = this.carTypeOf(v); t.cars.push({ id: t.key + ':' + i / 6, x: cars[i], y: cars[i + 1], z: cars[i + 2], rot: cars[i + 3], v, type, color, taken: false }); }
+    for (let i = 0; i < cars.length; i += 6) { const v = cars[i + 5]; const { type, color } = this.carTypeOf(v); t.cars.push({ id: t.key + ':' + i / 6, x: cars[i], y: cars[i + 1], z: cars[i + 2], rot: cars[i + 3], v, type, color, taken: this.noParking.some((n) => (cars[i] - n.x) ** 2 + (cars[i + 2] - n.z) ** 2 < n.r * n.r) }); }
     const pr = d.iProp as Float32Array;
     for (let i = 0; i < pr.length; i += 6) t.props.push({ x: pr[i], y: pr[i + 1], z: pr[i + 2], rot: pr[i + 3], k: pr[i + 5] });
     this.root.add(G); t.state = 'ready';
