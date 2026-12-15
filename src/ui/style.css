@@ -111,7 +111,7 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius:
 #shop-tabs button span { margin-right: 6px; }
 #shop-tabs button.on { background: #2a323c; color: var(--ink); border-color: var(--line); }
 .shop-body { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
-#shop-grid { padding: 14px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; align-content: start; }
+#shop-grid { padding: 14px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; align-content: start; grid-auto-rows: max-content; }
 .shop-panel .shop-card { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px; min-height: 112px; border-radius: 12px; background: #1b2028; }
 .shop-card .sc-ic { font-size: 24px; }
 .shop-card .sc-n { font-weight: 700; font-size: 14px; line-height: 1.25; }
@@ -146,7 +146,8 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius:
 #hud-fs:hover { background: rgba(0,0,0,.7); }
 @media (max-width: 900px) { #hud-keys { max-width: 92vw; bottom: 250px; } }
 
-.sc-ic.pic { height: 84px; display: grid; place-items: center; }
+.sc-ic.pic { height: 84px; flex: none; display: grid; place-items: center; }
+.shop-card > * { flex: none; }
 .sc-ic.pic img { max-width: 100%; max-height: 84px; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0,0,0,.5)) brightness(1.15); }
 .sd-view { width: 100%; aspect-ratio: 16 / 10; border-radius: 10px; background: radial-gradient(ellipse at 50% 40%, rgba(255,255,255,.10), rgba(0,0,0,.25)); display: block; margin-bottom: 8px; }
 
