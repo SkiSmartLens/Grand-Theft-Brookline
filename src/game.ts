@@ -182,6 +182,8 @@ export class Game {
     this.player = new Player(this.phys, this.home.x, this.groundY(this.home.x, this.home.z), this.home.z);
     this.player.yaw = this.homeYaw; this.cam.yaw = this.homeYaw; this.cam.pitch = 0.12;
     this.gfx.scene.add(this.player.avatar.root);
+    // at night a soft warm light from the camera side keeps the player readable, like the spill from the lit street around them
+    this.fill.position.set(0.3, 2.0, -0.9); virtualLight(this.fill, this.player.avatar.root);
     this.chuteG = buildChute(); this.chuteG.visible = false; this.player.avatar.root.add(this.chuteG);
     // people on the pavements, and street cred for driving close to things, like Ivaan's version
     this.roads = new Roads(this.streamer.streets); this.gps = new Gps(this.roads);
@@ -515,7 +517,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; private reps = 0; trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; medic!: Paramedic; events!: StreetEvents; fire!: Firefighter; delivery!: Delivery; private sprayDir = new THREE.Vector3(); private sprayAt = new THREE.Vector3(); gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; private reps = 0; private fill = new THREE.PointLight(0xffd6a8, 0, 4.5, 2); trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; medic!: Paramedic; events!: StreetEvents; fire!: Firefighter; delivery!: Delivery; private sprayDir = new THREE.Vector3(); private sprayAt = new THREE.Vector3(); gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -655,7 +657,7 @@ export class Game {
     // ---- world
     const focus = this.car ? this.car.pos() : P.pos;
     this.streamer.update(focus, dt, this.gfx.nightness, U.time.value);
-    this.gfx.update(dt, focus); lightPool?.update(dt, this.gfx.camera.position); glow.update(dt, this.gfx.camera.position, this.gfx.nightness); this.headBeams();
+    this.gfx.update(dt, focus); this.fill.intensity = 3.2 * this.gfx.nightness; lightPool?.update(dt, this.gfx.camera.position, glow.lamps, this.gfx.nightness); glow.update(dt, this.gfx.camera.position, this.gfx.nightness); this.headBeams();
     for (const h of this.homes) h.update(this.gfx.nightness);
     this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
     this.updateWrecks(dt);

@@ -20,9 +20,12 @@ export class LightPool {
   /** register a light; its position is local to `parent` (or world when parent is null). Returns it for intensity updates. */
   add(light: THREE.PointLight, parent: THREE.Object3D | null = null) { const v = { light, parent }; this.virt.add(v); return () => this.virt.delete(v); }
 
-  update(dt: number, cam: THREE.Vector3) {
+  /** street lamps at night: the nearest also light people and cars, not only the ground */
+  private lampLight = new THREE.PointLight(0xffb36a, 0, 15, 2);
+  update(dt: number, cam: THREE.Vector3, lamps: { x: number; y: number; z: number }[] = [], night = 0) {
     this.t -= dt; if (this.t > 0) return; this.t = 0.25;
     const cands: { v: Virtual; s: number; p: THREE.Vector3 }[] = [];
+    if (night > 0.05) { this.lampLight.intensity = 16 * night; const lv = { light: this.lampLight, parent: null }; for (const l of lamps) { const d = Math.hypot(l.x - cam.x, l.y - cam.y, l.z - cam.z); if (d < 45) cands.push({ v: lv, s: d / 15, p: new THREE.Vector3(l.x, l.y - 0.3, l.z) }); } }
     for (const v of this.virt) {
       if (v.light.intensity <= 0.01) continue;
       const p = v.parent ? v.parent.localToWorld(this._p.copy(v.light.position)).clone() : v.light.position.clone();

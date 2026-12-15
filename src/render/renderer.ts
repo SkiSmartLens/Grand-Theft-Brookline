@@ -210,7 +210,8 @@ export class Gfx {
     this.sun.intensity = 3.9 * day * dim * clamp(this.sunDir.y * 6, 0, 1);
     this.sun.castShadow = this.settings.shadows && this.sun.intensity > 0.05;
     this.moon.intensity = 0.22 * (1 - day) * (1 - oc * 0.7);
-    this.hemi.intensity = lerp(0.11, 0.42, day) * lerp(1, 0.75, oc);
+    this.hemi.intensity = lerp(0.2, 0.42, day) * lerp(1, 0.75, oc);
+    this.hemi.groundColor.setRGB(lerp(0.42, 0.35, day), lerp(0.3, 0.3, day), lerp(0.2, 0.23, day)); // at night the lit streets bounce warm light up
     this.hemi.color.setRGB(lerp(0.25, 0.8, day), lerp(0.3, 0.84, day), lerp(0.5, 0.92, day));
 
     // shadow camera follows the focus, snapped to texels to stop shimmering
