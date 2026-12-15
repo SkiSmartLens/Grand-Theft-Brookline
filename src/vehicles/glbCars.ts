@@ -21,8 +21,9 @@ interface GlbSpec {
 export const GLB_FILES: Record<string, { mix?: number; models: GlbSpec[] }> = {
   sports: { models: [{ file: 'sports-coupe.glb', wheels: ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'] }] },
   // street cars from kayquer/rally-cars-low-poly-3d-models on GitHub (CC0), with their HD textures
-  hatch: { mix: 0.25, models: ['brigadeiro', 'fosforo', 'lampejo', 'pirulito', 'rastilho', 'cocada', 'dengo'].map((n) => street(n === 'dengo' ? 'street_coupe_' + n : 'street_hatchback_' + n, 4.15)) },
+  hatch: { mix: 0.25, models: ['brigadeiro', 'fosforo', 'lampejo', 'pirulito', 'rastilho', 'cocada', 'dengo', 'bombom', 'jujuba', 'polvora'].map((n) => street(n === 'dengo' ? 'street_coupe_' + n : 'street_hatchback_' + n, 4.15)) },
   wagon: { mix: 0.5, models: [street('street_wagon_rapadura', 4.75)] },
+  hybrid: { mix: 0.5, models: [street('street_minivan_pudim', 4.55)] },
 };
 function street(id: string, len: number): GlbSpec {
   return { file: 'street/' + id + '.glb', wheels: ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'], len,

@@ -85,7 +85,12 @@ export function leafTexture() {
     x.beginPath(); x.ellipse(0, 0, l / 2, w / 2, 0, 0, 6.28); x.fill();
     x.strokeStyle = 'rgba(60,70,40,.35)'; x.lineWidth = 1; x.beginPath(); x.moveTo(-l / 2, 0); x.lineTo(l / 2, 0); x.stroke(); x.restore();
   }
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.generateMipmaps = true; return t;
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.generateMipmaps = true;
+  // a cluster of real photographed leaves (public/textures/leaves.png) replaces the drawn ones once it has loaded
+  const img = new Image();
+  img.onload = () => { x.clearRect(0, 0, S, S); x.drawImage(img, 0, 0, S, S); t.needsUpdate = true; };
+  img.src = 'textures/leaves.png';
+  return t;
 }
 
 /** kind 0: street deciduous (3 variants), kind 1: conifer */
