@@ -13,6 +13,10 @@ export class Player {
   vel = new THREE.Vector3(); yaw = 0; grounded = false; health = 100; armor = 0; dead = false;
   pos = new THREE.Vector3(); private prev = new THREE.Vector3(); private cur = new THREE.Vector3();
   crouch = false; inVehicle = false; airTime = 0; punchT = 0;
+  /** fitness from the gym, 0..10: runs faster, hits harder, bigger arms */
+  fit = Math.min(10, Number(localStorage.getItem('gtb_fit')) || 0);
+  /** seconds left in the lifting pose at a gym, and how high the dumbbells are (0..1) */
+  gym = 0; curl = 0; private bells: THREE.Object3D[] = [];
   /** seconds the parachute has been open (0: closed); chuteReady is set by the game when high enough to open it */
   chute = 0; chuteReady = false;
   readonly R = 0.32; readonly HH = 0.58;
@@ -30,7 +34,7 @@ export class Player {
   step(h: number, inp: MoveInput) {
     if (this.inVehicle || this.dead) return;
     this.prev.copy(this.cur);
-    const speed = inp.crouch ? 1.8 : inp.sprint ? 7.2 : 4.2;
+    const speed = inp.crouch ? 1.8 : inp.sprint ? 7.2 * (1 + 0.025 * this.fit) : 4.2;
     const fx = Math.sin(inp.camYaw), fz = Math.cos(inp.camYaw);
     let mx = fx * inp.fwd - fz * inp.right, mz = fz * inp.fwd + fx * inp.right;
     const l = Math.hypot(mx, mz); if (l > 1) { mx /= l; mz /= l; }
@@ -86,6 +90,27 @@ export class Player {
     this.avatar.root.rotation.y = this.yaw;
     const sp = Math.hypot(this.vel.x, this.vel.z);
     this.avatar.animate(dt, sp, { grounded: this.grounded || this.airTime < 0.15, aiming, pitch, crouch: this.crouch, punch: this.punchT, vel: this.vel, vy: this.vel.y, hang: this.chute > 0 });
+    const A = this.avatar; const bulk = 1 + 0.018 * this.fit; A.armL.scale.set(bulk, 1, bulk); A.armR.scale.set(bulk, 1, bulk);
+    if (sp > 0.6) this.gym = 0;
+    if (this.gym > 0) this.liftPose(dt);
+    else if (this.bells.length && this.bells[0].visible) { for (const b of this.bells) b.visible = false; if (A.weaponMesh) A.weaponMesh.visible = true; }
+  }
+  /** dumbbell curls: arms down at the sides, forearms come up on each rep */
+  private liftPose(dt: number) {
+    const A = this.avatar; this.gym -= dt; this.curl = Math.max(0, this.curl - dt * 1.4);
+    if (!this.bells.length) {
+      const iron = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.45, metalness: 0.6 }), bar = new THREE.MeshStandardMaterial({ color: 0xb8b8bc, roughness: 0.25, metalness: 0.9 });
+      for (const w of [A.wristL, A.wristR]) {
+        const g = new THREE.Group(); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.26, 10), bar); b.rotation.z = Math.PI / 2; g.add(b);
+        for (const x of [-0.1, 0.1]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 16), iron); p.rotation.z = Math.PI / 2; p.position.x = x; g.add(p); }
+        g.position.set(0, -0.07, 0.02); w.add(g); this.bells.push(g);
+      }
+    }
+    for (const b of this.bells) b.visible = true; if (A.weaponMesh) A.weaponMesh.visible = false;
+    const c = Math.sin(Math.min(1, this.curl) * Math.PI); // up and back down
+    A.armL.rotation.set(0.12 - c * 0.15, 0, 0.1); A.armR.rotation.set(0.12 - c * 0.15, 0, -0.1);
+    A.foreL.rotation.set(-0.25 - c * 1.9, 0, 0); A.foreR.rotation.set(-0.25 - c * 1.9, 0, 0);
+    A.torso.rotation.x += (0.04 - c * 0.06 - A.torso.rotation.x) * 0.5;
   }
   feet() { return new THREE.Vector3(this.pos.x, this.pos.y - this.HH - this.R, this.pos.z); }
   eye() { return new THREE.Vector3(this.pos.x, this.pos.y + 0.6 - (this.crouch ? 0.3 : 0), this.pos.z); }

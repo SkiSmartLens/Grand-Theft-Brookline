@@ -20,15 +20,18 @@ export interface RobberyHost {
   buy(cost: number, heal: number): 'ok' | 'money' | 'full';
   /** the barber: next haircut, next colour, or beard on/off. Returns what happened for a toast. */
   barber(what: 'style' | 'color' | 'beard'): { ok: boolean; text: string };
+  /** one dumbbell rep at the gym */
+  lift(): { reps: number; set: number; fit: number; done: boolean };
+  fitness(): number;
 }
 
 interface Atm { front: StoreFront; mesh: THREE.Group; screen: THREE.MeshStandardMaterial; col: RAPIER.Collider; at: THREE.Vector3; hp: number; brokeAt: number }
 
-const LOOT: Record<string, [number, number]> = { market: [350, 700], pharmacy: [400, 900], shop: [300, 800], food: [150, 450], cafe: [120, 380], bar: [250, 650], salon: [180, 420] };
+const LOOT: Record<string, [number, number]> = { market: [350, 700], pharmacy: [400, 900], shop: [300, 800], food: [150, 450], cafe: [120, 380], bar: [250, 650], salon: [180, 420], fitness: [150, 380] };
 // what each kind of shop sells over the counter, and how much health it gives back
 const MENU: Record<string, [string, number, number]> = {
   food: ['a meal', 12, 50], cafe: ['a coffee and a muffin', 7, 30], bar: ['a burger and a soda', 15, 50],
-  market: ['a sandwich and a drink', 9, 35], pharmacy: ['a first aid kit', 40, 100], shop: ['a snack', 3, 12],
+  market: ['a sandwich and a drink', 9, 35], fitness: ['a protein shake', 6, 25], pharmacy: ['a first aid kit', 40, 100], shop: ['a snack', 3, 12],
 };
 const REFILL = 300; // seconds before a robbed register or broken ATM has cash again
 
@@ -80,7 +83,7 @@ export class Robbery {
     const open = (performance.now() / 1000) - f.robbedAt > REFILL;
     this.H.toast(open ? `${f.name}. Walk back to the door and press E to leave.` : `${f.name}. The register was emptied not long ago.`);
   }
-  private said = false;
+  private said = false; private gymHelp = '';
   exit() {
     const f = this.rooms.active; const r = this.rooms.leave(); if (!r) return;
     this.H.teleport(r.p, r.yaw); this.H.help('');
@@ -89,6 +92,7 @@ export class Robbery {
 
   private insideTick(dt: number, now: number) {
     const P = this.H.player(); const f = this.rooms.active!; const clerk = this.rooms.clerkPos();
+    if (this.rooms.chairNear(P.pos) < 0) this.gymHelp = '';
     const to = clerk.clone().setY(clerk.y + 1.2).sub(P.pos); const d = to.length(); to.divideScalar(d || 1);
     const pointing = P.armed && P.aiming && d < 10 && to.dot(P.aimDir) > 0.93;
     this.rooms.update(dt, pointing || this.bagT > 0);
@@ -103,6 +107,14 @@ export class Robbery {
         this.H.toast(`You took $${amt} from the register. The clerk hit the silent alarm, so the police are on the way.`, 'good');
       }
     } else if (this.rooms.atDoor(P.pos)) this.H.help('E: leave');
+    else if (f.kind === 'fitness' && !this.rooms.alarmed && this.rooms.chairNear(P.pos) >= 0) {
+      if (this.H.pressed('KeyE')) {
+        const r = this.H.lift();
+        if (r.done) this.H.toast('Set done. Fitness ' + r.fit.toFixed(1) + '/10: you sprint faster and hit harder, and you are back to full health.', 'good');
+        this.gymHelp = 'Dumbbells · keep tapping E: rep ' + r.reps + '/' + r.set;
+      } else if (!this.gymHelp) this.gymHelp = 'Dumbbells · tap E to do reps · fitness ' + this.H.fitness().toFixed(1) + '/10';
+      this.H.help(this.gymHelp);
+    }
     else if (f.kind === 'salon' && !this.rooms.alarmed && this.rooms.chairNear(P.pos) >= 0) {
       this.H.help('Barber chair · E: new haircut $25 · G: hair colour $15 · B: beard on/off $10');
       const what = this.H.pressed('KeyE') ? 'style' : this.H.pressed('KeyG') ? 'color' : this.H.pressed('KeyB') ? 'beard' : null;

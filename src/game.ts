@@ -238,6 +238,13 @@ export class Game {
         else st.equip('hair', 'hair:' + style + ':' + col.toString(16));
         st.earnLocal(-cost, 0); this.audio.cash(); return { ok: true, text: text + ' (-$' + cost + ')' };
       },
+      lift: () => {
+        const P = this.player; P.gym = 2.5; P.curl = 1; this.reps++; const set = 12;
+        if (this.reps < set) return { reps: this.reps, set, fit: P.fit, done: false };
+        this.reps = 0; P.fit = Math.min(10, P.fit + 0.5); localStorage.setItem('gtb_fit', String(P.fit)); P.health = 100; this.audio.cash();
+        return { reps: set, set, fit: P.fit, done: true };
+      },
+      fitness: () => this.player.fit,
     });
     this.radio = new Radio(this.audio);
     // the export yard off Harvard Street: bring the cars on the buyer's list
@@ -508,7 +515,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; medic!: Paramedic; events!: StreetEvents; fire!: Firefighter; delivery!: Delivery; private sprayDir = new THREE.Vector3(); private sprayAt = new THREE.Vector3(); gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; private reps = 0; trolleys: Trolleys | null = null; respray: Respray | null = null; garage!: Garage; jobs!: Jobs; vigilante!: Vigilante; medic!: Paramedic; events!: StreetEvents; fire!: Firefighter; delivery!: Delivery; private sprayDir = new THREE.Vector3(); private sprayAt = new THREE.Vector3(); gangs!: Gangs; gps!: Gps; private gpsT = 0; private gpsAuto: { x: number; z: number } | null = null; races!: Races; stunts!: Stunts; armored!: Armored; private chuteG!: THREE.Group; private chuteHelp = ''; radio!: Radio; exports!: Exports; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -797,7 +804,7 @@ export class Game {
       this.weapons.launchRocket(muzzle, lob, this.net.you || 'me', true, d.id);
       this.net.send({ t: 'shot', w: d.id, o: v3(muzzle), d: v3(aimDir) });
     } else {
-      const hits: Hit[] = this.weapons.fire(d, muzzle, aimDir, P.body, spread);
+      const hits: Hit[] = this.weapons.fire(d.slot === 0 ? { ...d, dmg: d.dmg * (1 + 0.08 * P.fit) } : d, muzzle, aimDir, P.body, spread);
       if (d.slot > 0) this.weapons.shotFx(d, muzzle, hits);
       const perPlayer = new Map<string, number>();
       for (const h of hits) {

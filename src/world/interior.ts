@@ -12,7 +12,7 @@ export interface StoreFront { id: number; name: string; kind: string; x: number;
 
 const LIFT = 900; // how far above the street the room is built
 const W = 12, D = 10, H = 3.3;
-const WALL: Record<string, number> = { market: 0xe9e4d6, pharmacy: 0xf2f2f0, shop: 0xe8e1d4, food: 0x8a3b2a, cafe: 0xc9b28f, bar: 0x2f2320, salon: 0xe9dede };
+const WALL: Record<string, number> = { market: 0xe9e4d6, pharmacy: 0xf2f2f0, shop: 0xe8e1d4, food: 0x8a3b2a, cafe: 0xc9b28f, bar: 0x2f2320, salon: 0xe9dede, fitness: 0x2b2f36 };
 const _v = new THREE.Vector3();
 
 function tileTexture(a: string, b: string, n = 8) {
@@ -79,7 +79,7 @@ export class Interiors {
   private build(s: StoreFront) {
     const k = s.kind; const rnd = mulberry(s.id * 7919 + 17);
     const wall = M(WALL[k] ?? 0xe6e0d2, 0.9); const trim = M(0x2a2a2a, 0.6);
-    const floor = new THREE.MeshStandardMaterial({ map: tileTexture(k === 'salon' ? '#ecebe8' : k === 'bar' ? '#3a2a20' : k === 'food' || k === 'cafe' ? '#7a5a3a' : '#d9d6cf', k === 'salon' ? '#161616' : k === 'bar' ? '#2c2018' : k === 'food' || k === 'cafe' ? '#6c4e32' : '#bcb8b0'), roughness: 0.35, metalness: 0.05 });
+    const floor = new THREE.MeshStandardMaterial({ map: tileTexture(k === 'fitness' ? '#26272a' : k === 'salon' ? '#ecebe8' : k === 'bar' ? '#3a2a20' : k === 'food' || k === 'cafe' ? '#7a5a3a' : '#d9d6cf', k === 'fitness' ? '#202124' : k === 'salon' ? '#161616' : k === 'bar' ? '#2c2018' : k === 'food' || k === 'cafe' ? '#6c4e32' : '#bcb8b0'), roughness: 0.35, metalness: 0.05 });
     floor.map!.repeat.set(W / 2, D / 2);
     // shell: floor, ceiling, walls (solid)
     this.box(W, 0.2, D, 0, -0.2, -D / 2, floor);
@@ -156,6 +156,36 @@ export class Interiors {
       // a barber pole beside the door
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.9, 24), new THREE.MeshStandardMaterial({ map: poleTexture(), emissive: 0xffffff, emissiveIntensity: 0.25, emissiveMap: poleTexture(), roughness: 0.2 }));
       pole.position.set(-1.4, 1.7, -0.25); pole.userData.spin = true; this.room.add(pole);
+    } else if (k === 'fitness') {
+      // a mirror wall with dumbbell racks in front of it, treadmills at the back, a bench press and a punching bag
+      const steel = M(0x9a9da3, 0.3, 0.9), iron = M(0x18181a, 0.45, 0.6), pad = M(0x111111, 0.6), accent = M(0xd83a2a, 0.5);
+      const mir = new Reflector(new THREE.PlaneGeometry(7.6, 2.0), { textureWidth: 1024, textureHeight: 288, color: 0xb8bcc0, multisample: 0, clipBias: 0.003 });
+      mir.position.set(-W / 2 + 0.04, 1.45, -4.9); mir.rotation.y = Math.PI / 2; this.room.add(mir);
+      for (const z of [-2.5, -4.8, -7.1]) {
+        this.chairs.push(new THREE.Vector3(-4.6, 0, z)); // workout spots, in front of each rack
+        this.box(0.5, 0.06, 1.6, -5.55, 0.35, z, steel, false); this.box(0.5, 0.06, 1.6, -5.55, 0.7, z, steel, false);
+        for (const dz of [-0.75, 0.75]) this.box(0.05, 0.76, 0.05, -5.55, 0, z + dz, steel, false, false);
+        this.cols.push(this.phys.world.createCollider(RAPIER.ColliderDesc.cuboid(0.25, 0.4, 0.8).setTranslation(...this.world(s, -5.55, 0.4, z, _v).toArray() as [number, number, number]).setRotation(quatY(Math.atan2(s.fx, s.fz))).setCollisionGroups(groups(G.WORLD, 0xffff))));
+        for (const [y, n] of [[0.41, 5], [0.76, 5]] as const) for (let i = 0; i < n; i++) {
+          const g = new THREE.Group(); const zz = z - 0.6 + i * 0.3; const r = 0.035 + i * 0.006;
+          const b = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.3, 8), steel); b.rotation.x = Math.PI / 2; g.add(b);
+          for (const d of [-0.11, 0.11]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.05, 6), iron); p.rotation.x = Math.PI / 2; p.position.z = d; g.add(p); }
+          g.position.set(-5.55, y + r, zz); g.rotation.y = Math.PI / 2; this.room.add(g);
+        }
+      }
+      for (const x of [-2.2, 0, 2.2]) { // treadmills facing the back wall
+        this.box(0.8, 0.2, 1.8, x, 0, -D + 1.6, iron, true); this.box(0.62, 0.02, 1.5, x, 0.2, -D + 1.65, pad, false);
+        for (const dx of [-0.36, 0.36]) this.box(0.05, 1.1, 0.05, x + dx, 0.2, -D + 0.85, steel, false, false);
+        this.box(0.78, 0.3, 0.1, x, 1.15, -D + 0.82, iron, false); this.box(0.4, 0.2, 0.02, x, 1.2, -D + 0.88, new THREE.MeshStandardMaterial({ color: 0x102030, emissive: 0x3fb0ff, emissiveIntensity: 0.7 }), false, false);
+      }
+      this.box(0.4, 0.45, 1.3, 0.2, 0, -4.6, pad, true); this.box(0.42, 0.08, 1.3, 0.2, 0.45, -4.6, accent, false); // bench
+      for (const dx of [-0.45, 0.45]) this.box(0.06, 1.15, 0.06, 0.2 + dx, 0, -5.15, steel, false, false);
+      { const g = new THREE.Group(); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2, 10), steel); b.rotation.z = Math.PI / 2; g.add(b); for (const d of [-0.8, -0.7, 0.7, 0.8]) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 20), iron); p.rotation.z = Math.PI / 2; p.position.x = d; g.add(p); } g.position.set(0.2, 1.1, -5.15); this.room.add(g); }
+      { const bag = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.75, 4, 16), M(0x7a1a14, 0.55)); bag.position.set(1.8, 1.25, -2.2); bag.castShadow = true; bag.userData.swing = true; this.room.add(bag);
+        const ch = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.5, 6), steel); ch.position.set(1.8, 2.56, -2.2); this.room.add(ch); }
+      this.box(5, 0.02, 2.2, 0.6, 0, -4.6, M(0x30343a, 0.95), false, false); // rubber mat
+      const sign = textTexture(['NO PAIN', 'NO GAIN'], '#111827', '#7dd3fc', 768, 360, 'bold 96px Helvetica, Arial, sans-serif');
+      const sm2 = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.94), new THREE.MeshStandardMaterial({ map: sign, emissiveMap: sign, emissive: 0xffffff, emissiveIntensity: 0.5 })); sm2.position.set(-3.9, 2.15, -D + 0.02); this.room.add(sm2);
     } else {
       // aisles of shelves and a row of fridges along the back wall
       const shelf = M(0xd8d8d8, 0.5, 0.3);
@@ -190,7 +220,7 @@ export class Interiors {
   /** the clerk: raises their hands while a gun is pointed at them */
   update(dt: number, threatened: boolean) {
     if (!this.active) return;
-    for (const o of this.room.children) if (o.userData.spin) o.rotation.y += dt * 2;
+    for (const o of this.room.children) { if (o.userData.spin) o.rotation.y += dt * 2; if (o.userData.swing) o.rotation.z = Math.sin(performance.now() / 700) * 0.04; }
     if (threatened) { this.calm = 0; this.hands = Math.min(1, this.hands + dt * 4); } else { this.calm += dt; if (this.calm > 6) this.hands = Math.max(0, this.hands - dt); }
     this.clerk.animate(dt, 0, { grounded: true, aiming: false, pitch: 0 });
     if (this.hands > 0) {
