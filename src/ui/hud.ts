@@ -1,6 +1,7 @@
 // HUD: money, health/armor, weapon and ammo, speed, minimap (from the overview map), full map,
 // location name, messages, crosshair, sniper scope, chat and the settings menu.
 import { Settings, PRESETS, Quality, saveSettings } from '../core/settings';
+import { isTyping } from '../core/input';
 
 export interface Blip { x: number; z: number; color: string; label?: string; size?: number; /** draw a filled area of this radius in metres instead of a dot */ ring?: number }
 
@@ -113,7 +114,7 @@ export class Hud {
       if (this.bigMap && was < 5 && e.button === 0) { const w = world(e.clientX, e.clientY); this.onTeleport?.(w.x, w.z); }
     });
     addEventListener('keydown', (e) => {
-      if (!this.bigMap || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (!this.bigMap || isTyping(e)) return;
       if (e.code === 'KeyG' && M.mx >= 0) { const w = world(M.mx, M.my); this.onWaypoint?.(w.x, w.z); }
       else if (e.code === 'KeyT' && M.mx >= 0) { this.swallowT = true; const w = world(M.mx, M.my); this.onTeleport?.(w.x, w.z); }
       else if (e.code === 'Equal' || e.code === 'NumpadAdd') this.zoomMap(1.5);
@@ -147,6 +148,7 @@ export class Hud {
     const f = document.createElement('div'); f.className = 'pick-foot'; f.textContent = 'Click or press a number · Esc to close'; d.appendChild(f);
     this.el.appendChild(d); this.pickEl = d; this.picking = true; document.exitPointerLock?.();
     this.pickKey = (e: KeyboardEvent) => {
+      if (isTyping(e)) return;
       if (e.code === 'Escape') { e.preventDefault(); this.closePick(); return; }
       const n = /^Digit([1-9])$/.exec(e.code); if (n) { const i = +n[1] - 1; if (i < items.length) { e.preventDefault(); this.closePick(); onPick(i); } }
     };

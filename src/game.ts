@@ -559,7 +559,7 @@ export class Game {
     if (I.hit('Escape') && !this.hud.picking) { if (this.hud.bigMap) this.hud.toggleBig(false); else if (!this.shopWasOpen && !this.shop.open && !this.hud.chatting) this.menu(!this.hud.menuOpen); }
     this.shopWasOpen = this.shop.open;
     if (!this.hud.menuOpen && !this.hud.chatting) {
-      if (I.hit('KeyI')) { if (this.shop.swallowI) this.shop.swallowI = false; else { this.shop.toggle(); this.audio.click(); } }
+      if (I.hit('KeyI')) { this.shop.toggle(); this.audio.click(); }
       if (I.hit('KeyM') && !this.shop.open) this.hud.toggleBig();
       if (I.hit('KeyT')) { if (this.hud.swallowT) this.hud.swallowT = false; else if (!this.shop.open && !this.hud.bigMap) this.hud.toggleBig(true); }
       if (I.hit('KeyO')) this.toggleFullscreen();

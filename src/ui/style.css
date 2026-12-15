@@ -108,7 +108,12 @@ kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 6px; border-radius:
 .shop-panel header { display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .shop-title { font-weight: 900; font-size: 20px; letter-spacing: -.01em; }
 .shop-wallet { margin-left: auto; display: flex; gap: 14px; align-items: baseline; }
-#shop-code { margin-left: 14px; width: 92px; padding: 5px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.18); background: rgba(0,0,0,0.35); color: #fff; font: inherit; font-size: 13px; }
+#shop-codebox { margin-left: 14px; display: flex; align-items: center; }
+#shop-code-btn, #shop-code-form button { padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255,214,90,0.55); background: rgba(255,214,90,0.14); color: #ffd65a; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+#shop-code-btn:hover, #shop-code-form button:hover { background: rgba(255,214,90,0.26); }
+#shop-code-form { display: flex; gap: 6px; }
+#shop-code-form.hidden, #shop-code-btn.hidden { display: none; }
+#shop-code { width: 120px; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.3); background: rgba(0,0,0,0.45); color: #fff; font: inherit; font-size: 13px; }
 #shop-code::placeholder { color: rgba(255,255,255,0.45); }
 #shop-money { font-weight: 900; font-size: 22px; color: #8fe39f; font-variant-numeric: tabular-nums; }
 #shop-level { color: var(--gold); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }

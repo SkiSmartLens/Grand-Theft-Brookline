@@ -1,4 +1,10 @@
 // Keyboard, mouse (pointer lock) and gamepad state.
+/** true when the key press is going into a text box, so no game shortcut may use it */
+export function isTyping(e: Event) {
+  const t = e.target as HTMLElement | null;
+  if (!t) return false;
+  return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
+}
 export class Input {
   keys = new Set<string>();
   pressed = new Set<string>();      // went down this frame
@@ -9,12 +15,13 @@ export class Input {
   constructor(canvas: HTMLElement) {
     this.canvas = canvas;
     addEventListener('keydown', (e) => {
-      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (isTyping(e)) return;
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
       if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('focusin', (e) => { if (isTyping(e)) { this.keys.clear(); this.pressed.clear(); } });
     addEventListener('blur', () => { this.keys.clear(); this.mouse.left = this.mouse.right = false; });
     addEventListener('mousemove', (e) => { if (this.locked) { this.mouse.dx += e.movementX; this.mouse.dy += e.movementY; } });
     canvas.addEventListener('mousedown', (e) => {
