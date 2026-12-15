@@ -19,11 +19,11 @@ THREE.ShaderChunk.opaque_fragment = THREE.ShaderChunk.opaque_fragment.replace('g
 // whole western sky rendered black.
 (Sky as any).SkyShader.vertexShader = (Sky as any).SkyShader.vertexShader.replace('gl_Position.z = gl_Position.w;', 'gl_Position.z = gl_Position.w * 0.99999;');
 (Sky as any).SkyShader.fragmentShader = (Sky as any).SkyShader.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );',
-  'texColor = any(isnan(texColor)) || any(isinf(texColor)) ? vec3(0.5, 0.62, 0.8) : min(texColor, vec3(120.));\ngl_FragColor = vec4( texColor, 1.0 );');
+  'texColor = any(isnan(texColor)) || any(isinf(texColor)) ? vec3(0.5, 0.62, 0.8) : min(texColor, vec3(120.));\ntexColor *= vec3(.66, .7, .78);\ngl_FragColor = vec4( texColor, 1.0 );');
 
 export type Weather = 'clear' | 'cloudy' | 'rain' | 'storm' | 'snow' | 'fog';
 const WX: Record<Weather, { cloud: number; fog: number; wet: number; rain: number; snow: number; dim: number; wind: number }> = {
-  clear: { cloud: 0.12, fog: 0.00008, wet: 0, rain: 0, snow: 0, dim: 1, wind: 0.25 },
+  clear: { cloud: 0.3, fog: 0.00008, wet: 0, rain: 0, snow: 0, dim: 1, wind: 0.25 },
   cloudy: { cloud: 0.65, fog: 0.00018, wet: 0, rain: 0, snow: 0, dim: 0.75, wind: 0.5 },
   rain: { cloud: 0.9, fog: 0.00045, wet: 1, rain: 1, snow: 0, dim: 0.5, wind: 0.8 },
   storm: { cloud: 1, fog: 0.0007, wet: 1, rain: 1.8, snow: 0, dim: 0.35, wind: 1.4 },
@@ -93,7 +93,7 @@ export class Gfx {
     this.sky.scale.setScalar(2000); // well inside the far plane at every view distance
     (this.sky.material as THREE.ShaderMaterial).uniforms.turbidity.value = 4;
     (this.sky.material as THREE.ShaderMaterial).uniforms.rayleigh.value = 1.4;
-    (this.sky.material as THREE.ShaderMaterial).uniforms.mieCoefficient.value = 0.004;
+    (this.sky.material as THREE.ShaderMaterial).uniforms.mieCoefficient.value = 0.0028;
     (this.sky.material as THREE.ShaderMaterial).uniforms.mieDirectionalG.value = 0.8;
     (this.sky.material as THREE.ShaderMaterial).depthWrite = false;
     this.sky.frustumCulled = false;
@@ -202,14 +202,15 @@ export class Gfx {
 
     const su = (this.sky.material as THREE.ShaderMaterial).uniforms;
     su.sunPosition.value.copy(this.sunDir);
-    su.turbidity.value = 3 + this.wx.cloud * 9; su.rayleigh.value = 1.2 + this.wx.cloud * 1.5;
+    const oc = Math.max(0, (this.wx.cloud - 0.18) / 0.82); // overcast amount (a clear day still has a few fair-weather clouds)
+    su.turbidity.value = 2.4 + oc * 9.6; su.rayleigh.value = 1.9 + oc * 0.8;
     const dim = this.wx.dim;
     const warm = clamp(1 - this.sunDir.y / 0.35, 0, 1);
     this.sun.color.setRGB(1, lerp(0.97, 0.62, warm), lerp(0.92, 0.38, warm));
     this.sun.intensity = 3.9 * day * dim * clamp(this.sunDir.y * 6, 0, 1);
     this.sun.castShadow = this.settings.shadows && this.sun.intensity > 0.05;
-    this.moon.intensity = 0.22 * (1 - day) * (1 - this.wx.cloud * 0.7);
-    this.hemi.intensity = lerp(0.11, 0.42, day) * lerp(1, 0.75, this.wx.cloud);
+    this.moon.intensity = 0.22 * (1 - day) * (1 - oc * 0.7);
+    this.hemi.intensity = lerp(0.11, 0.42, day) * lerp(1, 0.75, oc);
     this.hemi.color.setRGB(lerp(0.25, 0.8, day), lerp(0.3, 0.84, day), lerp(0.5, 0.92, day));
 
     // shadow camera follows the focus, snapped to texels to stop shimmering
@@ -227,9 +228,9 @@ export class Gfx {
     if (warm > 0 && day > 0) this.fogColor.lerp(new THREE.Color(0.95, 0.66, 0.45), warm * 0.35 * day);
     const fog = this.scene.fog as THREE.FogExp2; fog.color.copy(this.fogColor); fog.density = this.wx.fog * (this.settings.quality === 'low' ? 1.6 : 1);
     this.sky.position.copy(this.camera.position);
-    (this.stars.material as THREE.PointsMaterial).opacity = clamp(this.nightness * 1.2 - 0.2, 0, 1) * (1 - this.wx.cloud);
+    (this.stars.material as THREE.PointsMaterial).opacity = clamp(this.nightness * 1.2 - 0.2, 0, 1) * (1 - oc);
     this.stars.position.copy(this.camera.position);
-    this.clouds.position.set(this.camera.position.x, 900, this.camera.position.z);
+    this.clouds.position.copy(this.camera.position); this.clouds.scale.setScalar(this.camera.far * 0.8);
     const cu = (this.clouds.material as THREE.ShaderMaterial).uniforms;
     cu.uCover.value = this.wx.cloud; cu.uDay.value = day; cu.uSun.value.copy(this.sunDir); cu.uTime.value = U.time.value;
 
@@ -252,7 +253,7 @@ export class Gfx {
       const rt = this.pmrem.fromScene(this.envScene as any, 0, 1, 2000);
       this.envRT?.dispose(); this.envRT = rt;
       this.scene.environment = rt.texture;
-      this.scene.environmentIntensity = lerp(0.13, 0.6, day) * lerp(1, 0.7, this.wx.cloud);
+      this.scene.environmentIntensity = lerp(0.13, 0.6, day) * lerp(1, 0.7, Math.max(0, (this.wx.cloud - 0.18) / 0.82));
     }
     this.bloom.intensity = lerp(0.22, 1.3, this.nightness);
     { const gu = this.grade.uniforms; (gu.get('uNight')!.value as any) = this.nightness; const g = gu.get('uGain')!.value as THREE.Vector3; const w = clamp(1 - this.sunDir.y / 0.5, 0, 1) * day;
@@ -280,13 +281,23 @@ export class Gfx {
       uniforms: { uCover: { value: 0.2 }, uDay: { value: 1 }, uSun: { value: new THREE.Vector3() }, uTime: { value: 0 } },
       vertexShader: 'varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
       fragmentShader: `uniform float uCover,uDay,uTime;uniform vec3 uSun;varying vec3 vW;${NOISE}
-        void main(){vec2 p=vW.xz*.00045+vec2(uTime*.004,uTime*.0015);float n=fbm(p)*.65+fbm(p*2.7+3.)*.35;
-          float c=smoothstep(1.-uCover*.85-.15,1.-uCover*.85+.25,n);float d=length(vW.xz-cameraPosition.xz);c*=smoothstep(14000.,6000.,d);
-          vec3 lit=mix(vec3(.12,.13,.17),vec3(1.,.98,.95),uDay);vec3 shade=mix(vec3(.05,.06,.08),vec3(.55,.58,.64),uDay);
-          vec3 col=mix(lit,shade,smoothstep(.3,1.,n)*uCover);col=mix(col,vec3(1.,.6,.4)*uDay,smoothstep(.25,0.,uSun.y)*.35*step(0.,uSun.y));
-          gl_FragColor=vec4(col,c*.92);}`,
+        float cl(vec2 p,float t){vec2 w=vec2(fbm(p*1.3+7.1),fbm(p*1.3+2.9))-.5;p+=w*.55;float n=fbm(p)*.62+fbm(p*3.1+3.)*.27+vnoise(p*9.)*.11;return smoothstep(t,t+.13,n);}
+        void main(){vec3 V=normalize(vW-cameraPosition);if(V.y<.015)discard;vec2 hp=cameraPosition.xz+V.xz*(1500.-cameraPosition.y)/V.y;
+          vec2 p=hp*.0003+vec2(uTime*.004,uTime*.0015);float t=.56-uCover*.22;
+          float c=cl(p,t);if(c<.003)discard;
+          vec2 sd=normalize(uSun.xz+vec2(1e-4));float sh=cl(p+sd*.05,t)*.6+cl(p+sd*.11,t)*.4;
+          float d=length(hp-cameraPosition.xz);c*=smoothstep(22000.,8000.,d);
+          float ph=pow(max(dot(V,normalize(uSun)),0.),6.);
+          float dusk=smoothstep(.16,0.,uSun.y)*step(-.05,uSun.y);
+          vec3 lit=mix(vec3(.12,.13,.17),mix(vec3(.97,.98,1.),vec3(1.,.72,.5),dusk),uDay);lit=mix(lit,vec3(.5,.52,.56)*uDay+.06,uCover*uCover*.85);
+          vec3 shade=mix(vec3(.05,.06,.08),mix(vec3(.74,.78,.86),vec3(.62,.5,.55),dusk),uDay)*mix(1.,.6,uCover*uCover);
+          vec3 col=mix(lit,shade,clamp(sh*.55+c*.2-.1,0.,1.));
+          col+=mix(vec3(1.,.95,.85),vec3(1.,.6,.35),dusk)*ph*(1.-c)*1.6*uDay;
+          col=mix(col,mix(vec3(.62,.72,.85),vec3(.8,.62,.55),dusk)*uDay+vec3(.04,.05,.07),smoothstep(3000.,11000.,d)*.6);
+          col*=mix(1.,2.8,uDay*(1.-uCover*.72));gl_FragColor=vec4(col,c*.95);}`,
     });
-    this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000).rotateX(Math.PI / 2), mat);
+    // a dome around the camera; each pixel finds where its view ray meets the cloud layer 1.5 km up, so the clouds run all the way to the horizon instead of stopping at the far plane
+    this.clouds = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2), mat);
     this.clouds.frustumCulled = false; this.clouds.renderOrder = -1; this.scene.add(this.clouds);
   }
 
