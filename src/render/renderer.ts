@@ -184,7 +184,8 @@ export class Gfx {
   clock() { const h = Math.floor(this.hours), m = Math.floor((this.hours - h) * 60); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; }
 
   update(dt: number, focus: THREE.Vector3) {
-    this.hours = (this.hours + (dt * this.timeScale) / 3600) % 24;
+    // always daytime: the clock runs from 8 AM to 5:30 PM, then starts the next morning
+    this.hours += (dt * this.timeScale) / 3600; if (this.hours >= 17.5 || this.hours < 8) this.hours = 8;
     U.time.value += dt;
     // weather blends over ~8 s
     const k = 1 - Math.exp(-dt / 8);

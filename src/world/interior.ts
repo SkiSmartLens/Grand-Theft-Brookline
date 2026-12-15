@@ -86,7 +86,7 @@ export class Interiors {
     this.box(W, 0.2, D, 0, H, -D / 2, M(0xf4f4f2, 0.95), true, true);
     this.box(0.2, H, D, -W / 2 - 0.1, 0, -D / 2, wall); this.box(0.2, H, D, W / 2 + 0.1, 0, -D / 2, wall); this.box(W, H, 0.2, 0, 0, -D - 0.1, wall);
     // front wall with the door and shop windows looking out at the street
-    const night = new Date().getHours() < 6 || new Date().getHours() > 19;
+    const night = false; // the game is always daytime
     const glass = new THREE.MeshStandardMaterial({ color: night ? 0x1a2238 : 0xbfd8f0, emissive: night ? 0x0c1220 : 0x9fc4e8, emissiveIntensity: night ? 0.6 : 0.9, roughness: 0.1, metalness: 0.2 });
     this.box(W / 2 - 1, 0.7, 0.2, -(W / 4 + 0.5), 0, 0.1, trim); this.box(W / 2 - 1, 0.7, 0.2, W / 4 + 0.5, 0, 0.1, trim);
     this.box(W / 2 - 1, 1.9, 0.08, -(W / 4 + 0.5), 0.7, 0.1, glass, true, false); this.box(W / 2 - 1, 1.9, 0.08, W / 4 + 0.5, 0.7, 0.1, glass, true, false);

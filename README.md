@@ -5,7 +5,7 @@ A 3D open-world game set in Brookline, Massachusetts, built on the real street m
 Open the site and pick a version on the start screen:
 
 - **Ivaan's version** – the original game, unchanged (`public/classic/`; also kept on the `ivaans-version` branch).
-- **New version** – the rebuild: Three.js PBR graphics with shadows, day/night and weather, Rapier car physics,
+- **New version** – the rebuild: Three.js PBR graphics with shadows, an always-daytime clock (8 AM to 5:30 PM, then the next morning) and weather, Rapier car physics,
   a shop on the I key (cars, upgrades, paint, clothes, ammo, shotgun, sniper rifle, RPG and more), multiplayer, and a
   high-detail zone around the start at Coolidge Corner with the real shops' names. Buildings take damage, and
   a building whose base is hit hard enough (RPG, grenades, tank shells, sustained fire) collapses into rubble (ramming one hard enough, above all in the tank, does it too);
@@ -39,7 +39,7 @@ Open the site and pick a version on the start screen:
 - **Ragdolls** – people hit by a car or shot go limp: they tumble, bend at the knees and elbows, slide to a stop and settle naturally on the ground, kerbs and slopes. A car that drives into a body shoves it along. When you're wasted, your own body falls the same way.
 - **GPS waypoints** – open the map (M) and right-click, or press G, to drop a waypoint. A purple route along the streets shows on the map and the minimap, updates as you drive, and clears when you arrive (right-click the pin again to remove it). With no waypoint set, a yellow route leads you to whatever you're working on: a taxi fare or drop-off, a vigilante suspect, or the next race checkpoint.
 - **Wet streets** – in rain the roads and pavements turn dark and glossy under a grey sky, and at night street lamps, shop windows and headlights shine back off the wet road in long streaks. Crosswalks and road paint now pick up the lamp light too.
-- **Night and light** – street lamps, car headlights and lit shop windows throw pools of light on the pavement and walls at night, and shop fronts have proper sidewalks with curbs.
+- **Light** – the game stays in daytime, but the lighting code is kept: street lamps, car headlights and lit shop windows throw pools of light on the pavement and walls at night, and shop fronts have proper sidewalks with curbs.
 - **Ride the Green Line** – two-car B, C, D and E branch trains run on the real tracks and stop at the real stops (Coolidge Corner, Washington Square, Brookline Village and the rest). Walk up to a stopped train and press E to ride for $2, and press E at a stop to get off, or F to jump off. Trains ring the bell and stop for anything on the tracks. While riding, press J to take the controls: W for power, S to brake, and stop with the front of the train on the platform mark to pick up riders. The closer you stop to the mark, the more they pay; run past a stop and they are left waiting.
 - **Street cred, like Ivaan's version** – near misses with other cars, close calls with people who jump clear, hits and drifts build a combo (8 x the combo count each); the combo pays out after 3 seconds without a new one, and a crash loses it.
 - **Tank** – buy the main battle tank in the shop (Vehicles), call it with V and get in with F. It drives on animated
