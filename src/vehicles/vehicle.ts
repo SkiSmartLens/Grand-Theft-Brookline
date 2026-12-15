@@ -32,6 +32,8 @@ export class Vehicle {
   paint: THREE.MeshPhysicalMaterial; head: THREE.Mesh; tail: THREE.Mesh; bar?: THREE.Mesh; glassMesh: THREE.Mesh;
   health = 100; dead = false; burning = 0; nitroFuel = 1; lightsOn = false; siren = false;
   steer = 0; rpm = 0; braking = false; driver: string | null = null; remote = false;
+  /** set while a traffic driver is at the wheel */
+  auto: DriveInput | null = null;
   id: string; color: string; mods: CarMods;
   private conn: number[][]; private wr = 0.35; private glb = false; private rest = 0.3; private yOff = 0;
   private prev = { p: new THREE.Vector3(), q: new THREE.Quaternion() }; private cur = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
@@ -136,6 +138,8 @@ export class Vehicle {
     // so a car taken from the kerb would hang in place: skip the controller on its first step
     if (this.fresh) { this.fresh = false; return; }
     if (!this.body.isEnabled()) this.body.setEnabled(true);
+    // Rapier keeps added forces until they are reset: without this, downforce and lift piled up every step
+    this.body.resetForces(false);
     if (this.dead) inp = { throttle: 0, brake: 0, steer: 0, handbrake: true, nitro: false };
     const T = this.T; const v = this.speed(); const vmax = this.maxSpeed;
     const steerMax = clamp(0.62 - Math.abs(v) * 0.0085, 0.16, 0.62);

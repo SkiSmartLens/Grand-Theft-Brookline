@@ -7,9 +7,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Avatar } from '../player/avatar';
 import { RAPIER, Physics, G, groups } from '../physics/physics';
 import type { Vehicle } from '../vehicles/vehicle';
+import type { Roads } from './roads';
 
 export interface PedHost {
-  phys: Physics; scene: THREE.Scene; streets: any;
+  phys: Physics; scene: THREE.Scene; roads: Roads;
   groundY(x: number, z: number): number;
   insideBuilding(x: number, z: number): boolean;
   /** cars that can run people over: every local car, the player's included */
@@ -29,11 +30,11 @@ const LEGS = [0x2a3550, 0x1d2535, 0x3a3a3a, 0x8a7a5a, 0x5a6470, 0x222222, 0x4a3b
 const SHOES = [0x222222, 0xf2f0ea, 0x5a3a24, 0x3a3f4a, 0x8a1f1f];
 const HAIR = [0x2a1d14, 0x0e0b09, 0x6b4a2b, 0xb8925a, 0x8a8a8a, 0x5a2a14];
 const SHOUTS = ['Watch it!', 'Hey!!', 'Are you crazy?!', 'Slow down!', 'Whoa!', 'Jeez!', 'Learn to drive!', 'Unbelievable!'];
+const JACKED = ['Hey! My car!', 'Not again!', 'Somebody call 911!', 'Take it, take it!', 'I just washed that!'];
 const SCREAMS = ['Run!', 'Help!', 'Aaah!', 'Call the cops!', 'He has a gun!', 'Get down!'];
 const OUCH = ['Ow!', 'Ouch!', 'Hey!', 'What the…'];
 
 interface Variant { geo: THREE.BufferGeometry; boneInv: THREE.Matrix4[]; rig: THREE.Object3D; height: number }
-interface Edge { a: number; b: number; w: number; pts: number[]; cum: number[]; len: number }
 
 interface Ped {
   root: THREE.Group; av: Avatar; sk: THREE.SkinnedMesh; col: RAPIER.Collider;
@@ -95,19 +96,13 @@ function bake(look: any, hair: number, scale: number): Variant {
 
 export class Peds {
   list: Ped[] = []; private byCollider = new Map<number, Ped>();
-  private variants: Variant[] = []; private edges: Edge[] = []; private nodeEdges = new Map<number, number[]>(); private grid = new Map<string, number[]>();
+  private variants: Variant[] = [];
   max = 36; time = 0; private spawnT = 0;
 
-  constructor(private H: PedHost) {
-    const S = H.streets; if (!S) return;
-    (S.edges as number[][]).forEach((e, i) => {
-      const st = S.streets[e[2]]; const pts = e.slice(3); const cum = [0]; let L = 0;
-      for (let k = 2; k < pts.length; k += 2) { L += Math.hypot(pts[k] - pts[k - 2], pts[k + 1] - pts[k - 1]); cum.push(L); }
-      const w = (st?.w ?? 8) / 2; this.edges.push({ a: e[0], b: e[1], w, pts, cum, len: L });
-      for (const n of [e[0], e[1]]) { let a = this.nodeEdges.get(n); if (!a) this.nodeEdges.set(n, (a = [])); a.push(i); }
-      for (let k = 0; k < pts.length; k += 2) { const key = Math.floor(pts[k] / 100) + ',' + Math.floor(pts[k + 1] / 100); let a = this.grid.get(key); if (!a) this.grid.set(key, (a = [])); if (a[a.length - 1] !== i) a.push(i); }
-    });
-  }
+  constructor(private H: PedHost) {}
+  private get edges() { return this.H.roads.edges; }
+  private get nodeEdges() { return this.H.roads.nodeEdges; }
+  private get grid() { return this.H.roads.grid; }
 
   /** how many people walk around: scaled by the graphics quality */
   setQuality(q: string) { this.max = q === 'low' ? 24 : q === 'medium' ? 44 : q === 'high' ? 60 : 72; }
@@ -122,15 +117,7 @@ export class Peds {
     return pick(this.variants);
   }
 
-  /** point and heading `u` metres along edge `ei`, `off` metres to the right of the way it is walked */
-  private at(ei: number, u: number, dir: number, off: number, out: THREE.Vector3) {
-    const e = this.edges[ei]; const p = e.pts; u = Math.max(0, Math.min(e.len, u));
-    let k = 1; while (k < e.cum.length - 1 && e.cum[k] < u) k++;
-    const x0 = p[(k - 1) * 2], z0 = p[(k - 1) * 2 + 1], x1 = p[k * 2], z1 = p[k * 2 + 1]; const l = e.cum[k] - e.cum[k - 1] || 1; const t = (u - e.cum[k - 1]) / l;
-    let dx = (x1 - x0) / l, dz = (z1 - z0) / l; if (dir < 0) { dx = -dx; dz = -dz; }
-    // right of the walking direction (x east, z south): (-dz, dx)
-    out.set(x0 + (x1 - x0) * t - dz * off, 0, z0 + (z1 - z0) * t + dx * off); return Math.atan2(dx, dz);
-  }
+  private at(ei: number, u: number, dir: number, off: number, out: THREE.Vector3) { return this.H.roads.at(ei, u, dir, off, out); }
   private sidewalk(w: number) { return w < 1.6 ? 0 : w + 1.5; } // w is the street's half width
 
   private spawn(cx: number, cz: number) {
@@ -139,8 +126,8 @@ export class Peds {
       const cand = this.grid.get(Math.floor(x / 100) + ',' + Math.floor(z / 100)); if (!cand || !cand.length) continue;
       const ei = pick(cand); const e = this.edges[ei]; if (e.len < 8) continue;
       const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1, side: 1 | -1 = Math.random() < 0.5 ? 1 : -1; const u = R(2, e.len - 2);
-      let off = this.sidewalk(e.w) * side; this.at(ei, u, dir, off, _v);
-      if (this.H.insideBuilding(_v.x, _v.z)) { off = (e.w + 0.6) * side; this.at(ei, u, dir, off, _v); if (this.H.insideBuilding(_v.x, _v.z)) continue; }
+      let off = this.sidewalk(e.hw) * side; this.at(ei, u, dir, off, _v);
+      if (this.H.insideBuilding(_v.x, _v.z)) { off = (e.hw + 0.6) * side; this.at(ei, u, dir, off, _v); if (this.H.insideBuilding(_v.x, _v.z)) continue; }
       const d = Math.hypot(_v.x - cx, _v.z - cz); if (d < 14) continue;
       // don't pop into view right in front of the camera (except while the street first fills up)
       if (d < 70 && this.time > 6) { _w.copy(_v).setY(this.H.groundY(_v.x, _v.z) + 1); const c = _w.project(this.H.camera); if (c.z < 1 && Math.abs(c.x) < 1.1 && Math.abs(c.y) < 1.1) continue; }
@@ -171,6 +158,28 @@ export class Peds {
     if (p.blood) this.H.scene.remove(p.blood); if (p.bubble) p.bubble.material.dispose();
     p.sk.skeleton.dispose(); this.list.splice(this.list.indexOf(p), 1);
   }
+
+  /** a driver dragged out of their car: they land by the door, shout and run off */
+  ejected(x: number, z: number, away: THREE.Vector3) {
+    const n = this.H.roads.nearest(x, z); const y = this.H.groundY(x, z); if (!n || !isFinite(y)) return null;
+    const p = this.add(x, y, z, n.edge, n.u, 1, 1, 0); p.state = 'flee'; p.fleeT = R(8, 12); p.spd = R(4.6, 5.4); p.vel.set(away.x, 0, away.z).normalize();
+    this.say(p, pick(JACKED)); return p;
+  }
+
+  /** a seated figure for a traffic car's driver's seat; posed once, no collider */
+  driverFigure() {
+    const V = this.variant();
+    const rigRoot = V.rig.clone(true) as THREE.Group; const bones: THREE.Object3D[] = []; rigRoot.traverse((o) => bones.push(o));
+    const av = Avatar.rig(rigRoot);
+    const sk = new THREE.SkinnedMesh(V.geo, PED_MAT); sk.castShadow = false;
+    sk.bind(new THREE.Skeleton(bones as THREE.Bone[], V.boneInv), new THREE.Matrix4()); sk.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.4);
+    const root = new THREE.Group(); root.add(rigRoot); rigRoot.add(sk); rigRoot.scale.setScalar(V.height);
+    for (let i = 0; i < 12; i++) av.animate(0.1, 0, { grounded: true, aiming: false, pitch: 0, seated: true });
+    return root;
+  }
+
+  /** people on their feet, for drivers to brake for */
+  *standing() { for (const p of this.list) if (p.state !== 'down') yield p.pos; }
 
   pedOf(c: RAPIER.Collider) { const p = this.byCollider.get(c.handle); return p && p.state !== 'down' ? p : null; }
 
@@ -313,7 +322,7 @@ export class Peds {
   private nextEdge(p: Ped) {
     const e = this.edges[p.edge]; const node = p.dir > 0 ? e.b : e.a; const opts = (this.nodeEdges.get(node) ?? []).filter((i) => i !== p.edge && this.edges[i].len > 4);
     if (!opts.length) { p.dir = p.dir > 0 ? -1 : 1; p.u = Math.max(0, Math.min(e.len, p.u)); return; }
-    const ni = pick(opts); const n = this.edges[ni]; p.edge = ni; p.dir = n.a === node ? 1 : -1; p.u = p.dir > 0 ? 0 : n.len; p.off = this.sidewalk(n.w);
+    const ni = pick(opts); const n = this.edges[ni]; p.edge = ni; p.dir = n.a === node ? 1 : -1; p.u = p.dir > 0 ? 0 : n.len; p.off = this.sidewalk(n.hw);
   }
 
   /** after running away, go back to walking along the nearest street */
@@ -322,7 +331,7 @@ export class Peds {
     let best = -1, bu = 0, bd = 1e9;
     for (const ei of cand) { const e = this.edges[ei]; for (let k = 0; k < e.pts.length; k += 2) { const d = (e.pts[k] - p.pos.x) ** 2 + (e.pts[k + 1] - p.pos.z) ** 2; if (d < bd) { bd = d; best = ei; bu = e.cum[k / 2]; } } }
     p.state = 'walk'; p.spd = R(1.15, 1.6);
-    if (best < 0) return; p.edge = best; p.u = bu; p.dir = Math.random() < 0.5 ? 1 : -1; p.off = this.sidewalk(this.edges[best].w);
+    if (best < 0) return; p.edge = best; p.u = bu; p.dir = Math.random() < 0.5 ? 1 : -1; p.off = this.sidewalk(this.edges[best].hw);
     this.at(best, bu, p.dir, p.off, _v); const r = (_v.x - p.pos.x) ** 2 + (_v.z - p.pos.z) ** 2; this.at(best, bu, p.dir, -p.off, _w);
     p.side = r < (_w.x - p.pos.x) ** 2 + (_w.z - p.pos.z) ** 2 ? 1 : -1;
   }

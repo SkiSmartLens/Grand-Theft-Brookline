@@ -20,7 +20,7 @@ import { Player } from './player/player';
 import { Avatar, lookFromEquip } from './player/avatar';
 import { CameraRig } from './player/camera';
 import { Vehicle, DriveInput, typeIndex } from './vehicles/vehicle';
-import { CAR_TYPES } from './vehicles/carModels';
+import { CAR_TYPES, TYPE_BY_ID } from './vehicles/carModels';
 import { Weapons, weaponModel, Hit } from './weapons/weapons';
 import { WEAPONS, ITEM, WeaponDef } from '../shared/catalog';
 import type { NetPlayer, NetVehicle, S2C, PlayerLook } from '../shared/protocol';
@@ -30,6 +30,8 @@ import { Hud, Blip } from './ui/hud';
 import { Net } from './net/net';
 import { Peds } from './npc/peds';
 import { Cred } from './npc/cred';
+import { Roads } from './npc/roads';
+import { Traffic } from './npc/traffic';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -131,8 +133,9 @@ export class Game {
     this.player.yaw = this.homeYaw; this.cam.yaw = this.homeYaw; this.cam.pitch = 0.12;
     this.gfx.scene.add(this.player.avatar.root);
     // people on the pavements, and street cred for driving close to things, like Ivaan's version
+    this.roads = new Roads(this.streamer.streets);
     this.peds = new Peds({
-      phys: this.phys, scene: this.gfx.scene, streets: this.streamer.streets, camera: this.gfx.camera,
+      phys: this.phys, scene: this.gfx.scene, roads: this.roads, camera: this.gfx.camera,
       groundY: (x, z) => this.groundY(x, z), insideBuilding: (x, z) => this.insideBuilding(x, z),
       cars: () => this.vehicles.values(), playerCar: () => this.car,
       onDrop: (x, y, z, amount) => this.makePickup(x, y + 0.45, z, amount),
@@ -140,6 +143,15 @@ export class Game {
       onHit: (killed) => { this.hud.hitMarker(); if (this.car && killed) this.cred.add('HIT'); },
     });
     this.peds.setQuality(this.settings.quality);
+    // moving traffic: real cars with simple drivers; press F beside one to drag the driver out
+    this.traffic = new Traffic({
+      phys: this.phys, roads: this.roads, camera: this.gfx.camera,
+      makeCar: (type, x, z, rot) => { const t = TYPE_BY_ID[type]; if (t === undefined) return null; const y = this.groundY(x, z); if (!isFinite(y)) return null; const v = new Vehicle(this.phys, t, x, y + 0.35, z, rot, { id: this.newVid() }); this.addVehicle(v); return v; },
+      removeCar: (v) => { if (v !== this.car) this.removeVehicle(v); },
+      people: () => this.peds.standing(), driverFigure: () => this.peds.driverFigure(),
+      insideBuilding: (x, z) => this.insideBuilding(x, z),
+    });
+    this.traffic.setQuality(this.settings.quality);
     this.cred = new Cred(this.hud, (amt, n) => { this.earn('stunt', amt); this.hud.toast(`Combo x${n}: +$${amt}`, 'good'); });
     this.store.on((p) => {
       this.player.avatar.dress(lookFromEquip(p.equip));
@@ -184,7 +196,7 @@ export class Game {
     const h = this.hud;
     h.onChat = (t) => { if (this.net.online) this.net.send({ t: 'chat', text: t }); else h.chat('You', t); };
     h.onSettings = (s) => {
-      this.settings = s; this.gfx.applySettings(); this.streamer.radius = s.tileRadius; this.streamer.lod = { ...LOD[s.quality] }; this.streamer.markDirty(); this.peds?.setQuality(s.quality);
+      this.settings = s; this.gfx.applySettings(); this.streamer.radius = s.tileRadius; this.streamer.lod = { ...LOD[s.quality] }; this.streamer.markDirty(); this.peds?.setQuality(s.quality); this.traffic?.setQuality(s.quality);
       this.cam.baseFov = s.fov; this.audio.setVolume(s.volume); if (s.name) { this.net.name = s.name; this.store.profile.name = s.name; }
     };
     h.onFullscreen = () => this.toggleFullscreen();
@@ -303,7 +315,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -369,7 +381,7 @@ export class Game {
     // ---- physics
     if (!this.waitGround) {
       this.phys.advance(dt, (h) => {
-        for (const v of locals) { v.snap(); v.drive(h, v === this.car && !P.dead ? drive : IDLE); }
+        for (const v of locals) { v.snap(); v.drive(h, v === this.car && !P.dead ? drive : v.auto ?? IDLE); }
         if (!this.car) { P.step(h, { ...move, jump: jumped }); jumped = false; }
       });
     } else if (this.car) { const p = this.car.body.translation(); this.car.body.setTranslation({ x: p.x, y: Math.max(p.y, this.streamer.terrain.height(p.x, p.z) + 0.6), z: p.z }, true); this.car.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
@@ -418,7 +430,7 @@ export class Game {
     for (const h of this.homes) h.update(this.gfx.nightness);
     this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
     this.updateWrecks(dt);
-    if (!this.waitGround) this.peds.update(dt, focus);
+    if (!this.waitGround) { this.peds.update(dt, focus); this.traffic.update(dt, focus, this.car); }
     this.cred.update(dt);
     this.updatePickups(dt, focus);
     this.updateEconomy(dt);
@@ -611,10 +623,11 @@ export class Game {
   private addVehicle(v: Vehicle) {
     this.vehicles.set(v.id, v); this.gfx.scene.add(v.group); this.colliderToVehicle.set(v.collider.handle, v.id);
     // keep the number of simulated cars bounded
-    const locals = [...this.vehicles.values()].filter((x) => !x.remote && x !== this.car && x !== v && x.id !== this.delivered);
+    const locals = [...this.vehicles.values()].filter((x) => !x.remote && !x.auto && x !== this.car && x !== v && x.id !== this.delivered);
     if (locals.length > 10) { const far = locals.sort((a, b) => b.pos().distanceTo(this.player.pos) - a.pos().distanceTo(this.player.pos))[0]; this.removeVehicle(far); }
   }
   private removeVehicle(v: Vehicle) {
+    if (v.auto) this.traffic?.release(v);
     this.colliderToVehicle.delete(v.collider.handle); this.vehicles.delete(v.id); v.dispose(this.gfx.scene);
     if (this.delivered === v.id) this.delivered = null;
     this.wrecks = this.wrecks.filter((w) => w.v !== v);
@@ -627,8 +640,19 @@ export class Game {
       const c = this.streamer.nearestParked(P.pos.x, P.pos.z, 4.5);
       if (c) { best = this.wakeParked(c); this.hud.toast('You took a parked ' + carLabel(CAR_TYPES[c.type].id) + '.'); }
     }
-    if (!best) { this.hud.toast('No car close enough. Walk up to a parked car and press F.'); return; }
+    if (!best) { this.hud.toast('No car close enough. Walk up to a parked car or a car in traffic and press F.'); return; }
+    if (best.auto) this.carjack(best);
     this.enterCar(best);
+  }
+  /** drag the driver out of a car in traffic */
+  private carjack(v: Vehicle) {
+    this.traffic.release(v);
+    const side = Math.sign(v.M.seat.z || 1); const door = new THREE.Vector3(v.M.seat.x, 0, side * (v.T.W / 2 + 0.8)).applyQuaternion(v.group.quaternion).add(v.pos());
+    const away = door.clone().sub(this.player.pos).setY(0); if (away.lengthSq() < 0.01) away.set(1, 0, 0);
+    this.peds.ejected(door.x, door.z, away);
+    this.peds.panic(door, 20);
+    this.hud.toast('You pulled the driver out of the ' + carLabel(v.T.id) + '.');
+    this.audio.crash(4);
   }
   private enterCar(v: Vehicle) {
     const P = this.player; this.car = v; P.inVehicle = true; P.setCollide(false);
