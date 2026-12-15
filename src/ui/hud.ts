@@ -38,7 +38,7 @@ export class Hud {
   private misKey = '';
   mission(m: { title: string; time: string; sub: string; warn?: boolean } | null) {
     const k = m ? m.title + m.time + m.sub + (m.warn ? 1 : 0) : ''; if (k === this.misKey) return; this.misKey = k;
-    const el = this.el.querySelector('#hud-mission') as HTMLElement; el.className = m ? 'on' + (m.warn ? ' warn' : '') : '';
+    const el = this.el.querySelector('#hud-mission') as HTMLElement; el.className = m ? 'on' + (m.warn ? ' warn' : '') : ''; this.toasts.style.top = m ? '104px' : '';
     if (m) { el.querySelector('b')!.textContent = m.title; el.querySelector('span')!.textContent = m.time; el.querySelector('i')!.textContent = m.sub; }
   }
   help(t: string) { (this.el.querySelector('#hud-help') as HTMLElement).textContent = t; }

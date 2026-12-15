@@ -52,7 +52,9 @@ const OUCH = ['Ow!', 'Ouch!', 'Hey!', 'What the…'];
 
 interface Variant { geo: THREE.BufferGeometry; boneInv: THREE.Matrix4[]; rig: THREE.Object3D; height: number }
 
-interface Ped {
+export interface Ped {
+  /** part of a street event: not tidied away when far from the player */
+  keep?: boolean;
   root: THREE.Group; av: Avatar; sk: THREE.SkinnedMesh; col: RAPIER.Collider;
   pos: THREE.Vector3; vel: THREE.Vector3; yaw: number; spd: number; walk: number;
   edge: number; u: number; dir: 1 | -1; side: 1 | -1; off: number;
@@ -185,6 +187,23 @@ export class Peds {
     if (p.blood) this.H.scene.remove(p.blood); if (p.bubble) p.bubble.material.dispose();
     p.sk.skeleton.dispose(); this.list.splice(this.list.indexOf(p), 1);
   }
+
+  /** say something now, even if they spoke a moment ago */
+  shout(p: Ped, text: string) { p.shoutCD = 0; this.say(p, text); }
+  /** a bag snatching near `at`: picks a walker 25 to 70 m away as the victim and spawns the thief beside them, already running */
+  snatch(at: THREE.Vector3) {
+    const cands = this.list.filter((p) => p.state === 'walk' && !p.cop && !p.gang && !p.keep && (() => { const d = Math.hypot(p.pos.x - at.x, p.pos.z - at.z); return d > 25 && d < 70; })());
+    if (!cands.length) return null; const v = pick(cands);
+    const n = this.H.roads.nearest(v.pos.x, v.pos.z); if (!n) return null;
+    const t = this.add(v.pos.x + 0.6, v.pos.y, v.pos.z + 0.6, n.edge, n.u, 1, 1, 0);
+    const away = _s.set(v.pos.x - at.x, 0, v.pos.z - at.z).normalize();
+    t.state = 'flee'; t.fleeT = 90; t.spd = 5.3; t.vel.copy(away); t.yaw = Math.atan2(away.x, away.z); t.keep = true; t.hp = 30;
+    v.keep = true; v.stopT = 1e6; v.yaw = Math.atan2(-away.x, -away.z) + Math.PI; this.shout(v, 'Stop, thief!!');
+    return { victim: v, thief: t };
+  }
+  alive(p: Ped) { return this.list.includes(p); }
+  /** stop a street event's hold on someone: they go back to normal life (and can be tidied away) */
+  release(p: Ped) { p.keep = false; if (p.state === 'walk') p.stopT = 0; else if (p.state === 'flee') p.fleeT = Math.min(p.fleeT, 6); }
 
   /** a driver dragged out of their car: they land by the door, shout and run off */
   ejected(x: number, z: number, away: THREE.Vector3) {
@@ -340,7 +359,7 @@ export class Peds {
     const camPos = this.H.camera.position; const my = this.H.playerCar();
     for (const p of [...this.list]) {
       const dist = Math.hypot(p.pos.x - focus.x, p.pos.z - focus.z);
-      if (dist > 240 || (p.state === 'down' && (p.downT > 45 || (p.downT > 12 && dist > 90)))) { this.remove(p); continue; }
+      if ((dist > 240 && !p.keep) || (p.state === 'down' && (p.downT > 45 || (p.downT > 12 && dist > 90)))) { this.remove(p); continue; }
       p.shoutCD -= dt; p.rollT -= dt; if (p.bubble) { p.bubbleT -= dt; if (p.bubbleT <= 0) { p.root.remove(p.bubble); p.bubble.material.dispose(); p.bubble = null; } }
       if (p.state === 'down') { this.updateDown(p, dt); continue; }
       const far = camPos.distanceToSquared(p.pos) > 70 * 70;
