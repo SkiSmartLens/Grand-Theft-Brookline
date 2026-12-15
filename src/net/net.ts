@@ -180,8 +180,8 @@ export class Net {
         if (status === 'SUBSCRIBED') {
           const others = Object.keys(channel.presenceState<PresenceMeta>()).filter((id) => id !== this.you);
           if (others.length >= MAX_ROOM_PLAYERS) {
-            this.onStatus?.('This city is full (8 players). Try a private room.');
-            this.onMsg?.({ t: 'error', text: 'That session is full. Create or join a private room.' });
+            this.onStatus?.('The public city is full (8 players). Try again in a minute.');
+            this.onMsg?.({ t: 'error', text: 'The public city is full right now (8 players). Try again in a minute.' });
             this.generation++;
             if (this.joinTimer) clearTimeout(this.joinTimer);
             this.joinTimer = null;

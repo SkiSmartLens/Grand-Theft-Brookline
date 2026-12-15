@@ -404,8 +404,6 @@ export class Game {
       if (a === 'resume') { this.menu(false); return; }
       if (a === 'fullscreen') { this.toggleFullscreen(); return; }
       if (a === 'public') { this.net.connect(); this.menu(false); return; }
-      if (a === 'private') { const code = Math.random().toString(36).slice(2, 7).toUpperCase(); this.net.connect(code, true); this.hud.toast(`Private session ${code}. Friends join with that code.`); this.menu(false); return; }
-      if (a === 'join') { const code = prompt('Session code')?.trim().toUpperCase(); if (code) { this.net.connect(code, true); this.menu(false); } return; }
       if (a.startsWith('tp:')) { this.travel(a.slice(3)); this.menu(false); }
       if (a.startsWith('tpp:')) { if (this.teleportToPlayer(a.slice(4))) this.menu(false); else this.menu(true); }
     };
@@ -420,7 +418,8 @@ export class Game {
     this.store.online = false; this.store.remoteBuy = null; this.store.remoteEquip = null;
     n.onMsg = (m) => this.onNet(m);
     const q = new URLSearchParams(location.search);
-    if (q.get('offline') === null) n.connect(q.get('room')?.toUpperCase() || undefined, !!q.get('room'));
+    // Everyone plays in the one shared public city; old ?room= links land there too.
+    if (q.get('offline') === null) n.connect();
     else this.hud.net('Offline');
   }
 

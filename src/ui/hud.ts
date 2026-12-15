@@ -234,8 +234,8 @@ export class Hud {
       ${opt('invertY', 'Invert mouse Y', `<input type="checkbox" data-k="invertY" ${s.invertY ? 'checked' : ''}>`)}
       ${opt('volume', 'Volume', `<input type="range" min="0" max="1" step="0.05" data-k="volume" value="${s.volume}">`)}
       ${opt('name', 'Your name', `<input type="text" maxlength="16" data-k="name" value="${s.name.replace(/"/g, '')}">`)}
-      <h3>Multiplayer</h3><p class="menu-net">${extra?.online ? (extra.room === 'PUBLIC-1' ? `Online in the <b>public city</b> with ${extra.players} player${extra.players === 1 ? '' : 's'} (8 maximum).` : `Online in private room <b>${extra.room}</b> with ${extra.players} player${extra.players === 1 ? '' : 's'} (8 maximum).`) : 'Playing offline. Join the public city to play together; no sign-in needed.'}</p>
-      <div class="menu-btns"><button data-a="public">Join public city</button><button data-a="private">New private room</button><button data-a="join">Join by code…</button></div>
+      <h3>Multiplayer</h3><p class="menu-net">${extra?.online ? `Online in the <b>public city</b> with ${extra.players} player${extra.players === 1 ? '' : 's'} (8 maximum). Everyone who plays joins this same city.` : 'Not connected to the public city right now. Everyone plays in one shared city; press Join to try again.'}</p>
+      <div class="menu-btns"><button data-a="public">${extra?.online ? 'Rejoin the public city' : 'Join the public city'}</button></div>
       ${extra?.online ? `<div class="menu-players">${this.playerRows(extra.others ?? [])}</div>` : ''}
       <h3>Travel</h3><div class="menu-btns"><button data-a="tp:coolidge">Coolidge Corner</button><button data-a="tp:o_7">Georges Island</button></div>
       </section></div>

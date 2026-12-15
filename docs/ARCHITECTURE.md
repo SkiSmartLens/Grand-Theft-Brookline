@@ -11,6 +11,6 @@
 - `src/render/` – renderer (Three.js, PBR, sun shadows, AgX tone mapping, SSAO, bloom, SMAA), the facade and ground
   shaders, day/night, weather, photo-texture drop-in (`public/textures/`).
 - `src/vehicles/` – Rapier ray-cast vehicle physics, damage, lights; procedural bodies plus downloaded glTF models (`glbCars.ts`).
-- `src/net/net.ts` – hosted casual multiplayer through Lovable Cloud Realtime. Everyone enters the same public city by default; private codes create separate rooms of up to eight players. Broadcast syncs movement, cars, chat and events, while presence controls the roster. Each browser owns its local player and local profile.
+- `src/net/net.ts` – hosted casual multiplayer through Lovable Cloud Realtime. Everyone enters the same public city (up to eight players); there are no separate rooms. Broadcast syncs movement, cars, chat and events, while presence controls the roster. Each browser owns its local player and local profile.
 - `server/` – legacy optional Node + WebSocket server used by `tests/server.test.ts`; the browser game no longer depends on it.
 - Testing: `npm test` (server), `npm run typecheck`. `play.html?offline&capture` gives a scripted mode for screenshots.
