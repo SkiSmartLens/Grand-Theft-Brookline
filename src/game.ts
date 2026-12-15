@@ -431,7 +431,7 @@ export class Game {
     const P = this.player; const p = this.store.profile; const def = WEAPONS[this.weapon];
     const reserve = def.ammo ? this.store.count(def.ammo) : 0;
     const ammo = def.ammo ? (this.reloadT > 0 ? 'reloading…' : `${this.mag[this.weapon] ?? 0} / ${reserve}`) : '';
-    this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.tank ? (this.car.gunCool > 0 ? 'main gun loading' : 'main gun ready (click)') : this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
+    this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.plane ? `altitude ${Math.max(0, Math.round(this.car.pos().y - this.streamer.terrain.height(this.car.pos().x, this.car.pos().z)))} m` : this.car.tank ? (this.car.gunCool > 0 ? 'main gun loading' : 'main gun ready (click)') : this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
       loc: this.locationName(focus), clock: this.gfx.clock(), speed: this.car ? this.car.speed() : null, nitro: this.car && this.car.mods.nitro ? this.car.nitroFuel : null, aiming: this.aiming, scoped: this.scoped, fps: this.settings.showFps ? this.fps : undefined });
     const blips: Blip[] = [];
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
@@ -441,7 +441,9 @@ export class Game {
     // heading: map rotates so the way we face points up. Forward on foot is (sin yaw, cos yaw); north is -z.
     const yaw = this.car ? this.car.yaw() + Math.PI / 2 : this.cam.footYaw();
     this.hud.drawMap(focus.x, focus.z, Math.PI - yaw, blips);
-    this.hud.keys(this.car
+    this.hud.keys(this.car?.plane
+      ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
+      : this.car
       ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['1-7', 'weapons'], ['F', 'take a car'], ['V', 'your car'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
   }
@@ -612,7 +614,7 @@ export class Game {
     const s = v.M.seat; P.avatar.root.position.set(s.x, s.y - 0.55 - 0.2, s.z); P.avatar.root.rotation.set(0, Math.PI / 2, 0); v.chassis.add(P.avatar.root);
     this.cam.syncFromCar(v.yaw()); this.cam.yaw = v.yaw(); this.cam.pitch = 0.18; this.lastVel.set(0, 0, 0);
     this.player.avatar.setWeapon(null);
-    this.hud.help('W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
+    this.hud.help(v.plane ? 'Hold W for full power, then Space to lift off past about 100 km/h. A/D bank, Shift nose down, F get out.' : 'W/S drive · A/D steer · Space handbrake · Shift nitro · H lights · Tab camera · F get out'); this.helpT = 8;
   }
   exitCar(eject = false) {
     const v = this.car; if (!v) return; const P = this.player;
@@ -632,7 +634,7 @@ export class Game {
     if (this.delivered) { const old = this.vehicles.get(this.delivered); if (old && old !== this.car) this.removeVehicle(old); }
     const s = this.nearestStreet(P.pos.x, P.pos.z, 80);
     let x = P.pos.x + Math.sin(P.yaw) * 5, z = P.pos.z + Math.cos(P.yaw) * 5, rot = P.yaw - Math.PI / 2;
-    if (s) { const hw = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2; const w = model === 'tank' ? hw * 0.3 : hw - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
+    if (s) { const hw = (this.streamer.streets.streets[s.s]?.w ?? 6) / 2; const w = model === 'plane' ? 0 : model === 'tank' ? hw * 0.3 : hw - 1.3; x = s.x - Math.sin(s.dir) * w; z = s.z + Math.cos(s.dir) * w; rot = -s.dir; }
     const mods = this.store.carMods();
     const v = new Vehicle(this.phys, typeIndex(model), x, this.groundY(x, z) + 0.3, z, rot, { id: this.newVid(), mods });
     this.addVehicle(v); this.delivered = v.id;
@@ -785,7 +787,7 @@ export class Game {
   }
 }
 
-const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', sports: 'Sports coupe', muscle: 'Muscle car', tank: 'Tank' };
+const LABELS: Record<string, string> = { sedan: 'Sedan', hatch: 'Hatchback', wagon: 'Wagon', hybrid: 'Hybrid', suv: 'SUV', pickup: 'Pickup truck', share: 'Car-share hatch', roadster: 'Roadster', antique: 'Antique car', police: 'Police cruiser', sports: 'Sports coupe', muscle: 'Muscle car', tank: 'Tank', plane: 'Light aircraft' };
 function carLabel(id: string) { return LABELS[id] ?? id; }
 function v3(v: THREE.Vector3): [number, number, number] { return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]; }
 function lerpAngle(a: number, b: number, k: number) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return a + d * k; }

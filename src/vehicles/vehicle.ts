@@ -6,6 +6,7 @@ import { CAR_TYPES, CarType, buildCarModel, wheelGeo, paintMaterial, glassMat, t
 import { clamp } from '../core/math';
 import { glbCar } from './glbCars';
 import { buildTank, tankPaint, TankRig } from './tank';
+import { buildPlane, planePaint, PlaneRig } from './plane';
 
 export interface CarMods { engine: number; turbo: boolean; brakes: boolean; tires: boolean; suspension: boolean; armor: boolean; nitro: boolean; paint?: string; rims?: boolean; tint?: boolean; matte?: boolean }
 export const NO_MODS: CarMods = { engine: 0, turbo: false, brakes: false, tires: false, suspension: false, armor: false, nitro: false };
@@ -14,6 +15,7 @@ const models = new Map<number, CarModel>();
 function modelFor(t: number) {
   let m = models.get(t); if (m) return m; const T = CAR_TYPES[t];
   if (T.shape === 'tank') { m = buildCarModel({ ...T, shape: 'suv' }); m.type = T; m.seat = new THREE.Vector3(1.9, 1.25, 0); } // driver's hatch view
+  else if (T.shape === 'plane') { m = buildCarModel({ ...T, shape: 'hatch', L: 4, W: 1.7, H: 1.5 }); m.type = T; m.seat = new THREE.Vector3(0.45, 1.45, 0); } // pilot's seat
   else m = buildCarModel(T);
   models.set(t, m); return m;
 }
@@ -21,7 +23,7 @@ const wheelCache = new Map<string, THREE.BufferGeometry>();
 function wheel(wr: number, chrome: boolean) { const k = wr + ':' + chrome; let g = wheelCache.get(k); if (!g) { g = wheelGeo(wr, chrome); wheelCache.set(k, g); } return g; }
 const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.5 });
 
-export interface DriveInput { throttle: number; brake: number; steer: number; handbrake: boolean; nitro: boolean }
+export interface DriveInput { throttle: number; brake: number; steer: number; handbrake: boolean; nitro: boolean; pitch?: number }
 
 export class Vehicle {
   T: CarType; M: CarModel;
@@ -34,6 +36,7 @@ export class Vehicle {
   private conn: number[][]; private wr = 0.35; private glb = false; private rest = 0.3; private yOff = 0;
   private prev = { p: new THREE.Vector3(), q: new THREE.Quaternion() }; private cur = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   tank?: TankRig; gunCool = 0;
+  plane?: PlaneRig; air = false; private fl = { roll: 0, pitch: 0, yaw: 0, thr: 0 };
   smokeT = 0; lastImpact = 0; onDamage?: (amount: number) => void;
   netTarget: { p: THREE.Vector3; q: THREE.Quaternion; v: THREE.Vector3; t: number } | null = null;
 
@@ -52,6 +55,13 @@ export class Vehicle {
       this.head = rig.head; this.tail = rig.tail;
       this.glassMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); this.glassMesh.visible = false;
       this.conn = [[2.35, 1.45], [2.35, -1.45], [-2.35, 1.45], [-2.35, -1.45]]; this.wr = 0.45;
+      for (let i = 0; i < 4; i++) { const o = new THREE.Object3D(); this.chassis.add(o); this.wheels.push(o); }
+    } else if (T.shape === 'plane') {
+      this.paint = planePaint(); this.applyPaint();
+      const rig = buildPlane(this.paint); this.plane = rig; this.chassis.add(rig.root);
+      const dummy = (m: THREE.Material) => { const o = new THREE.Mesh(new THREE.BufferGeometry(), m); o.visible = false; this.chassis.add(o); return o; };
+      this.head = dummy(headMat.clone()); this.tail = dummy(tailMat.clone()); this.glassMesh = dummy(new THREE.MeshStandardMaterial());
+      this.conn = [[2.0, 0.15], [2.0, -0.15], [-0.35, 1.25], [-0.35, -1.25]]; this.wr = 0.3;
       for (let i = 0; i < 4; i++) { const o = new THREE.Object3D(); this.chassis.add(o); this.wheels.push(o); }
     } else if (glb) {
       // ready-made model: clone it, give this car its own paint, glass and light materials
@@ -86,7 +96,7 @@ export class Vehicle {
     this.group.add(this.chassis); this.group.name = 'car ' + T.id;
 
     // ---- physics
-    if (!glb && !this.tank) this.wr = M.wr;
+    if (!glb && !this.tank && !this.plane) this.wr = M.wr;
     const mass = T.mass * (this.mods.armor ? 1.12 : 1);
     const bd = (this.remote ? RAPIER.RigidBodyDesc.kinematicPositionBased() : RAPIER.RigidBodyDesc.dynamic()).setTranslation(x, y + 0.9, z).setRotation({ x: 0, y: Math.sin(rot / 2), z: 0, w: Math.cos(rot / 2) })
       .setCanSleep(false).setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.6)
@@ -150,6 +160,7 @@ export class Vehicle {
       const av = this.body.angvel(); const want = (this.steer / 0.62) * 0.75 * (v < -0.5 ? -1 : 1); const k = clamp(1 - Math.abs(v) / 14, 0.4, 1);
       if (k > 0 && Math.abs(inp.steer) > 0.01) this.body.setAngvel({ x: av.x, y: av.y + (want - av.y) * k * Math.min(1, h * 6), z: av.z }, true);
     }
+    if (this.plane) { this.fly(h, inp, mass); this.ctrl.updateVehicle(h, undefined, groups(G.VEH, G.WORLD | G.VEH | G.PROP), (c) => c.parent() !== this.body); this.rpm = clamp(this.fl.thr, 0, 1); return; }
     // downforce and anti-flip help at speed
     const lv = this.body.linvel();
     this.body.addForce({ x: 0, y: -Math.abs(v) * mass * 0.04, z: 0 }, true);
@@ -159,6 +170,46 @@ export class Vehicle {
     this.rpm = clamp(Math.abs(v) / vmax, 0, 1);
   }
   private flipT = 0;
+  /** arcade flight: thrust along the nose, lift up to 1 g with airspeed, the air pulls the velocity
+   *  toward the nose, ailerons bank, banking turns, Space pulls up and Shift pushes down */
+  private fly(h: number, inp: DriveInput, mass: number) {
+    const q = new THREE.Quaternion().copy(this.body.rotation() as any);
+    const fwd = new THREE.Vector3(1, 0, 0).applyQuaternion(q), up = new THREE.Vector3(0, 1, 0).applyQuaternion(q), side = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+    const lv = this.body.linvel(); const vel = new THREE.Vector3(lv.x, lv.y, lv.z); const s = vel.length();
+    const vf = vel.dot(fwd), vu = vel.dot(up), vs = vel.dot(side);
+    let ground = false; for (let i = 0; i < 4; i++) if (this.ctrl.wheelIsInContact(i)) ground = true;
+    this.air = !ground && s > 8;
+    const dead = this.dead;
+    const thrTarget = dead ? 0 : inp.throttle > 0 ? 1 : inp.brake > 0 || !this.air ? 0 : 0.35; // idle power only once flying
+    this.fl.thr += clamp(thrTarget - this.fl.thr, -h * 0.8, h * 0.8);
+    const F = new THREE.Vector3();
+    F.addScaledVector(fwd, mass * 9.5 * this.fl.thr);
+    F.addScaledVector(vel, -mass * 0.0019 * s);                                   // drag (top speed about 70 m/s)
+    const vs0 = 27; F.addScaledVector(up, mass * 9.81 * Math.min(1, (Math.max(0, vf) / vs0) ** 2) * (this.air ? Math.min(1.5, 1 / Math.max(0.6, up.y)) : 1)); // lift, more in a banked turn
+    if (s > 6) { F.addScaledVector(up, -mass * 1.6 * vu * Math.min(1, s / 25)); F.addScaledVector(side, -mass * 2.4 * vs); } // the air keeps the velocity on the nose
+    this.body.addForce(F, true);
+    const pitchIn = dead ? -0.3 : (inp.handbrake ? 1 : 0) - (inp.nitro ? 1 : 0) + (inp.pitch ?? 0);
+    const authority = clamp(vf / 22, 0, 1);
+    const roll = -Math.asin(clamp(side.y, -1, 1)); // left bank is negative
+    this.fl.roll += clamp(inp.steer - this.fl.roll, -h * 3, h * 3); this.fl.pitch += clamp(pitchIn - this.fl.pitch, -h * 3, h * 3);
+    if (this.air) {
+      const rollRate = (-this.fl.roll * 1.5 + (Math.abs(inp.steer) < 0.05 ? -roll * 1.2 : 0)) * authority * (Math.abs(roll) > 1.0 && Math.sign(-this.fl.roll) === Math.sign(roll) ? 0 : 1);
+      const pitchRate = this.fl.pitch * 0.9 * authority; // the pilot sets the attitude; the air bends the path to follow it
+      const yawRate = (-roll * 0.9 + this.fl.roll * 0.15 - (vs / Math.max(8, s)) * 2) * authority;
+      const want = new THREE.Vector3(rollRate, yawRate, pitchRate).applyQuaternion(q);
+      const av = this.body.angvel(); const k = Math.min(1, h * 5);
+      this.body.setAngvel({ x: av.x + (want.x - av.x) * k, y: av.y + (want.y - av.y) * k, z: av.z + (want.z - av.z) * k }, true);
+    } else if (vf > 18 && this.fl.pitch > 0.1) {
+      // rotate for take-off
+      const want = new THREE.Vector3(0, 0, this.fl.pitch * 0.5).applyQuaternion(q); const av = this.body.angvel();
+      this.body.setAngvel({ x: av.x * 0.8, y: av.y, z: av.z + (want.z - av.z) * Math.min(1, h * 5) }, true);
+    }
+    const steer = this.air ? 0 : clamp(inp.steer * 0.5 * clamp(1 - Math.abs(vf) / 30, 0.1, 1), -0.5, 0.5);
+    this.steer += clamp(steer - this.steer, -h * 3, h * 3);
+    const brake = !this.air && inp.brake > 0 && vf > 0.5 ? mass * 0.03 : inp.handbrake && vf < 15 && !this.air ? mass * 0.03 : 0;
+    for (let i = 0; i < 4; i++) { this.ctrl.setWheelSteering(i, i < 2 ? this.steer : 0); this.ctrl.setWheelEngineForce(i, !this.air && inp.brake > 0 && vf < 0.5 ? -mass * 0.6 : 0); this.ctrl.setWheelBrake(i, brake); this.ctrl.setWheelSideFrictionStiffness(i, 1.2); }
+    this.braking = brake > 0;
+  }
   unflip() { const p = this.body.translation(); const r = this.yaw(); this.body.setTranslation({ x: p.x, y: p.y + 1.5, z: p.z }, true); this.body.setRotation({ x: 0, y: Math.sin(r / 2), z: 0, w: Math.cos(r / 2) }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true); this.flipT = 0; }
   yaw() { const q = this.body.rotation(); return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)); }
 
@@ -190,6 +241,10 @@ export class Vehicle {
       const spin = this.remote ? 0 : -(this.ctrl.wheelRotation(i) ?? 0);
       w.rotateZ(this.glb || this.conn[i][1] >= 0 ? spin : -spin);
     }
+    if (this.plane) {
+      this.plane.update(dt, this.remote ? 0.6 : this.fl.thr, this.fl.roll, this.fl.pitch, this.steer * 2);
+      if (!this.remote) { let sl = 0; for (let i = 0; i < n; i++) sl += this.ctrl.wheelSuspensionLength(i) ?? this.rest; this.chassis.position.y = 0.55 - sl / n - this.wr; }
+    }
     if (this.tank) {
       this.tank.update(this.remote ? 0 : this.speed() * dt, this.steer / 0.62);
       // keep the tracks on the road: follow the real suspension, not the resting guess
@@ -217,6 +272,7 @@ export function typeIndex(id: string) { const i = CAR_TYPES.findIndex((t) => t.i
 export function vehicleVisual(id: string, color?: string): THREE.Group {
   const t = typeIndex(id), T = CAR_TYPES[t]; const g = new THREE.Group(); const col = color || T.cols[0];
   if (T.shape === 'tank') { g.add(buildTank(tankPaint()).root); return g; }
+  if (T.shape === 'plane') { g.add(buildPlane(planePaint()).root); return g; }
   const glb = glbCar(T.id);
   if (glb) {
     const paint = new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.3, metalness: 0.55, clearcoat: 0.9, clearcoatRoughness: 0.05 });
