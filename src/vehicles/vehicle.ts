@@ -105,7 +105,7 @@ export class Vehicle {
     // ---- visual
     this.paint = paintMaterial(M.seams, M.belt, M.hl);
     this.applyPaint();
-    const glb = glbCar(T.id);
+    const pick = glbCar(T.id, opts.id); const glb = pick && !(pick.baked && opts.mods?.paint) ? pick : undefined; // a repainted car keeps the built-in body
     if (T.shape === 'tank') {
       this.paint = tankPaint(); this.applyPaint();
       const rig = buildTank(this.paint); this.tank = rig; this.chassis.add(rig.root);
@@ -145,8 +145,8 @@ export class Vehicle {
         if (!o.isMesh) return; const nm = (o.material as THREE.Material).name;
         if (/^Paint 1/.test(nm)) o.material = this.paint;
         else if (nm === 'Glass') { o.material = gm; o.castShadow = false; glass = glass || o; }
-        else if (nm === 'Headlight') { o.material = hm; head = head || o; }
-        else if (nm === 'Brakelight') { o.material = tm; tail = tail || o; }
+        else if (nm === 'Headlight' || nm === 'Headlights') { o.material = hm; head = head || o; }
+        else if (nm === 'Brakelight' || nm === 'Taillights') { o.material = tm; tail = tail || o; }
       });
       this.chassis.add(car);
       const dummy = () => { const o = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); o.visible = false; this.chassis.add(o); return o; };
