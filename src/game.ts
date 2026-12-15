@@ -35,6 +35,7 @@ import { Traffic } from './npc/traffic';
 import { Police } from './npc/police';
 import { Robbery } from './world/robbery';
 import { Trolleys, Train } from './world/trolleys';
+import { Respray } from './world/respray';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -128,6 +129,15 @@ export class Game {
     const transit = await (await fetch(WORLD + 'transit.json')).json().catch(() => null);
     if (transit?.tracks) this.trolleys = new Trolleys({ phys: this.phys, scene: this.gfx.scene, height: (x, z) => this.streamer.terrain.height(x, z), night: () => this.gfx.nightness, ding: (v) => this.audio.ding(v) }, transit);
 
+    // Sudsy's Car Wash on Tappan Street (the respray from Ivaan's version)
+    this.respray = new Respray({
+      phys: this.phys, scene: this.gfx.scene, height: (x, z) => this.streamer.terrain.height(x, z),
+      car: () => { const c = this.car; if (!c) return null; return { pos: c.pos(), speed: c.speed(), health: c.health, setColor: (k) => c.setColor(k), repair: () => { c.health = 100; c.burning = 0; c.paint.roughness = 0.38; c.paint.clearcoat = 0.8; } }; },
+      wanted: () => this.police.level, copsNear: (p, r) => this.traffic.cops().some((d) => d.v.pos().distanceTo(p) < r) || this.peds.cops().some((o) => o.pos.distanceTo(p) < r),
+      money: () => this.store.profile.money, pay: (n) => this.store.earnLocal(n, 0), clearWanted: () => this.police.clear(),
+      toast: (t, k) => this.hud.toast(t, k), big: (a, b) => { this.hud.toast(`${a}  ${b}`, 'good'); this.audio.cash(); }, help: (t) => this.hud.help(t), sound: () => this.audio.click(),
+    }, { x: 4781.6, z: 2770.0, front: [4784.6, 2763.2] });
+
     // stream the neighbourhood before dropping the player in
     const focus = this.home.clone();
     const t0 = performance.now();
@@ -181,6 +191,7 @@ export class Game {
       crime: (k, at) => { if (k === 'rob') this.police.report('rob'); else this.police.crime('robSeen', at); },
       sparks: (at) => { for (let i = 0; i < 3; i++) this.weapons.puff(at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.3, Math.random() * 0.3, (Math.random() - 0.5) * 0.3)), 0.08, 0.35, 0xffd27a); },
       pressed: (c) => this.input.hit(c),
+      buy: (cost, heal) => { const P = this.player; if (this.store.profile.money < cost) return 'money'; if (P.health >= 100) return 'full'; this.store.earnLocal(-cost, 0); P.health = Math.min(100, P.health + heal); this.audio.cash(); return 'ok'; },
     });
     this.cred = new Cred(this.hud, (amt, n) => { this.earn('stunt', amt); this.hud.toast(`Combo x${n}: +$${amt}`, 'good'); });
     this.store.on((p) => {
@@ -345,7 +356,7 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; respray: Respray | null = null; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
@@ -454,6 +465,7 @@ export class Game {
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt); this.shopTick(dt, U.time.value);
+    this.respray?.update(dt);
     this.trolleys?.update(dt, this.car ? this.car.pos() : P.pos, this.gfx.camera.position, this.ride?.T ?? null);
     if (!this.ride && !this.car && !P.dead && this.trolleys && !this.robbery.inside) this.trainStop(I.enabled && I.hit('KeyE'));
 
@@ -502,6 +514,7 @@ export class Game {
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
     for (const v of this.vehicles.values()) if (!v.remote && v !== this.car && !v.auto) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
     // police: flashing red and blue while the chase is on
+    if (this.respray) blips.push({ x: this.respray.at.x, z: this.respray.at.z, color: '#4fb4ff', label: "Sudsy's respray", size: 6 });
     if (this.trolleys) for (const t of this.trolleys.blips()) blips.push({ x: t.x, z: t.z, color: '#00a651', size: 5 });
     for (const a of this.robbery.blips().atms) blips.push({ x: a.x, z: a.z, color: '#3fe07a', size: 3 });
     if (this.police.level > 0) { const c = Math.floor(this.time * 4) % 2 ? '#ff3b3b' : '#3b7bff'; for (const d of this.traffic.cops()) blips.push({ x: d.v.pos().x, z: d.v.pos().z, color: c, size: 5 }); for (const o of this.peds.cops()) blips.push({ x: o.pos.x, z: o.pos.z, color: c, size: 3 }); }

@@ -60,7 +60,7 @@ export class Interiors {
   }
   /** close to the door inside the room */
   atDoor(p: THREE.Vector3) { const s = this.active; if (!s) return false; this.world(s, 0, 0, -0.6, _v); return Math.hypot(p.x - _v.x, p.z - _v.z) < 1.5 && Math.abs(p.y - _v.y) < 2.5; }
-  clerkPos() { return this.clerk.root.position.clone().applyMatrix4(this.group.matrixWorld); }
+  clerkPos() { const p = this.clerk.root.position; return this.active ? this.world(this.active, p.x, p.y, p.z, new THREE.Vector3()) : p.clone(); }
 
   private box(w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material | THREE.Material[], solid = true, cast = true) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y + h / 2, z); m.castShadow = cast; m.receiveShadow = true; this.room.add(m);

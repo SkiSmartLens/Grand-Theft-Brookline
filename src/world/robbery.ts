@@ -17,11 +17,17 @@ export interface RobberyHost {
   crime(kind: 'rob' | 'robSeen', at: THREE.Vector3): void;
   sparks(at: THREE.Vector3): void;
   pressed(code: string): boolean;
+  buy(cost: number, heal: number): 'ok' | 'money' | 'full';
 }
 
 interface Atm { front: StoreFront; mesh: THREE.Group; screen: THREE.MeshStandardMaterial; col: RAPIER.Collider; at: THREE.Vector3; hp: number; brokeAt: number }
 
 const LOOT: Record<string, [number, number]> = { market: [350, 700], pharmacy: [400, 900], shop: [300, 800], food: [150, 450], cafe: [120, 380], bar: [250, 650] };
+// what each kind of shop sells over the counter, and how much health it gives back
+const MENU: Record<string, [string, number, number]> = {
+  food: ['a meal', 12, 50], cafe: ['a coffee and a muffin', 7, 30], bar: ['a burger and a soda', 15, 50],
+  market: ['a sandwich and a drink', 9, 35], pharmacy: ['a first aid kit', 40, 100], shop: ['a snack', 3, 12],
+};
 const REFILL = 300; // seconds before a robbed register or broken ATM has cash again
 
 export class Robbery {
@@ -95,6 +101,14 @@ export class Robbery {
         this.H.toast(`You took $${amt} from the register. The clerk hit the silent alarm, so the police are on the way.`, 'good');
       }
     } else if (this.rooms.atDoor(P.pos)) this.H.help('E: leave');
+    else if (!this.rooms.alarmed && MENU[f.kind] && clerk.distanceTo(P.pos) < 3.4) {
+      const [what, cost, heal] = MENU[f.kind];
+      this.H.help(`E: buy ${what} for $${cost} (+${heal} health)${open ? ' · or aim a gun at the clerk to rob the register' : ''}`);
+      if (this.H.pressed('KeyE')) {
+        const r = this.H.buy(cost, heal);
+        this.H.toast(r === 'ok' ? `You bought ${what}.` : r === 'money' ? `You need $${cost}.` : 'You are already at full health.', r === 'ok' ? 'good' : '');
+      }
+    }
     else if (this.rooms.progress > 0 && this.rooms.progress < 1 && open) this.H.help('Aim at the clerk again to finish the robbery');
     else this.H.help(open ? 'Aim a gun at the clerk to rob the register' : '');
     this.bagT = Math.max(0, this.bagT - dt);
