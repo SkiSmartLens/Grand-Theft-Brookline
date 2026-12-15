@@ -129,8 +129,14 @@ export class Peds {
   setQuality(q: string) { this.max = q === 'low' ? 24 : q === 'medium' ? 44 : q === 'high' ? 60 : 72; }
 
   private variant() {
-    if (this.variants.length < 10) {
+    if (this.variants.length < 16) {
       const look: any = { top: pick(TOPS), legs: pick(LEGS), shoes: pick(SHOES), skin: Math.floor(Math.random() * 5) };
+      // a mix of builds and clothes; it's Brookline in winter, so coats and hoodies are common
+      const fem = Math.random() < 0.48; look.body = fem ? 1 : Math.random() < 0.18 ? 2 : 0;
+      look.style = pick(['coat', 'coat', 'jacket', 'hoodie', 'hoodie', 'tee']);
+      look.pants = fem ? pick(['jeans', 'jeans', 'skirt', 'jeans']) : pick(['jeans', 'jeans', 'jeans', 'shorts']);
+      look.hairStyle = fem ? pick(['long', 'long', 'bun', 'pony', 'curly', 'short']) : pick(['short', 'short', 'buzz', 'curly', 'bald']);
+      if (!fem && Math.random() < 0.3) look.beard = true;
       const r = Math.random(); if (r < 0.18) { look.hat = 'cap'; look.hatColor = pick(TOPS); } else if (r < 0.28) { look.hat = 'beanie'; look.hatColor = pick(TOPS); }
       if (Math.random() < 0.22) look.back = 'backpack'; if (Math.random() < 0.12) look.face = 'shades';
       this.variants.push(bake(look, pick(HAIR), R(0.92, 1.06)));

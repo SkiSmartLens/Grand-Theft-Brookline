@@ -58,6 +58,26 @@ function hairGeo() {
   }
   g.computeVertexNormals(); return g;
 }
+/** Long hair: a shell from the crown falling behind the ears to the shoulders. */
+function longHairGeo() {
+  const g = new THREE.SphereGeometry(0.124, 28, 18, Math.PI * 0.62, Math.PI * 1.76, Math.PI * 0.18, Math.PI * 0.62); const p = g.attributes.position as THREE.BufferAttribute; const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i); v.x *= 0.95;
+    if (v.y < 0) { const d = -v.y / 0.124; v.y *= 1 + 1.9 * d; v.z -= 0.035 * d; v.x *= 1 + 0.12 * d; } // falls past the jaw to the shoulders
+    v.x += Math.sin(v.y * 90) * 0.002; p.setXYZ(i, v.x, v.y + 0.012, v.z - 0.006);
+  }
+  g.computeVertexNormals(); return g;
+}
+/** Short beard over the jaw and chin, below the mouth. */
+function beardGeo() {
+  const g = headGeo(); const p = g.attributes.position as THREE.BufferAttribute; const v = new THREE.Vector3(); const keep: number[] = [];
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); v.multiplyScalar(1.045); p.setXYZ(i, v.x, v.y, v.z); }
+  const idx = g.index!; for (let t = 0; t < idx.count; t += 3) {
+    let ok = true; for (let k = 0; k < 3; k++) { v.fromBufferAttribute(p, idx.getX(t + k)); const mouth = v.z > 0.07 && v.y > -0.07 && Math.abs(v.x) < 0.03; if (v.y > -0.02 || v.z < -0.03 || mouth) ok = false; }
+    if (ok) keep.push(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2));
+  }
+  g.setIndex(keep); g.computeVertexNormals(); return g;
+}
 function noseGeo() {
   const g = new THREE.ConeGeometry(0.017, 0.05, 10, 2).rotateX(-Math.PI / 2 + 0.35); g.translate(0, 0.004, 0.006); g.scale(1, 1, 0.75);
   const t = new THREE.SphereGeometry(0.012, 10, 8); t.translate(0, -0.012, 0.022); return mergeSimple([g, t]);
@@ -136,58 +156,124 @@ export class Avatar {
     const ball = (r: number, sx = 1, sy = 1, sz = 1, w = 14, h = 10) => new THREE.SphereGeometry(r, w, h).scale(sx, sy, sz);
     // skeleton (metres; character faces +z in local space)
     this.root.add(this.hips); this.hips.position.y = 0.95;
-    // pelvis and belt
-    mesh(lathe([[0.001, -0.12], [0.12, -0.11], [0.165, -0.04], [0.172, 0.04], [0.165, 0.1], [0.001, 0.1]], 1, 0.7), M.legs, this.hips);
-    mesh(new THREE.TorusGeometry(0.166, 0.022, 6, 28).rotateX(Math.PI / 2).scale(1, 1, 0.71), M.trim, this.hips, 0, 0.075, 0);
-    mesh(new THREE.BoxGeometry(0.05, 0.036, 0.012), M.metal, this.hips, 0, 0.075, 0.122);
-    mesh(new THREE.BoxGeometry(0.008, 0.14, 0.006), M.trim, this.hips, 0, -0.02, 0.121); // fly seam
-    for (const s of [1, -1]) mesh(new THREE.BoxGeometry(0.07, 0.07, 0.006).rotateZ(0.2 * s), M.trim, this.hips, 0.1 * s, -0.04, -0.118); // back pockets
-    // chest and jacket
+    // body shape and clothing cut (pedestrians vary these; the player keeps the default jacket and jeans)
+    const fem = look.body === 1, heavy = look.body === 2;
+    const style = look.style ?? 'jacket', pants = look.pants ?? 'jeans', hs = look.hairStyle ?? 'short';
+    const longSleeve = style !== 'tee', coat = style === 'coat', hoodie = style === 'hoodie';
+    const waist = heavy ? 1.2 : fem ? 0.86 : 1, chest = heavy ? 1.08 : fem ? 0.97 : 1, hipW = heavy ? 1.12 : fem ? 1.08 : 1, wide = heavy ? 1.12 : fem ? 1.0 : 1.12;
+    const shoulderX = fem ? 0.195 : heavy ? 0.235 : 0.22;
+    const legsSkin = pants !== 'jeans' ? M.skin : M.legs;
+    // pelvis and belt (a skirt covers them)
+    mesh(lathe([[0.001, -0.12], [0.12 * hipW, -0.11], [0.165 * hipW, -0.04], [0.172 * hipW, 0.04], [0.165 * waist, 0.1], [0.001, 0.1]], 1, 0.7), M.legs, this.hips);
+    if (pants !== 'skirt') {
+      mesh(new THREE.TorusGeometry(0.166 * hipW, 0.022, 6, 28).rotateX(Math.PI / 2).scale(1, 1, 0.71), M.trim, this.hips, 0, 0.075, 0);
+      mesh(new THREE.BoxGeometry(0.05, 0.036, 0.012), M.metal, this.hips, 0, 0.075, 0.122 * hipW);
+      mesh(new THREE.BoxGeometry(0.008, 0.14, 0.006), M.trim, this.hips, 0, -0.02, 0.121 * hipW); // fly seam
+      for (const s of [1, -1]) mesh(new THREE.BoxGeometry(0.07, 0.07, 0.006).rotateZ(0.2 * s), M.trim, this.hips, 0.1 * s, -0.04, -0.118 * hipW); // back pockets
+    } else { // A-line skirt to the knee, wide enough for the legs to swing inside
+      mesh(lathe([[0.001, 0.1], [0.168 * hipW, 0.1], [0.18 * hipW, 0.0], [0.2, -0.16], [0.235, -0.36], [0.24, -0.4], [0.226, -0.405]], 1, 0.82, 28), M.legs, this.hips);
+      mesh(new THREE.TorusGeometry(0.24, 0.008, 5, 28).rotateX(Math.PI / 2).scale(1, 1, 0.82), M.trim, this.hips, 0, -0.4, 0);
+    }
+    // chest and top
     this.hips.add(this.torso); this.torso.position.y = 0.08;
-    mesh(lathe([[0.001, 0.0], [0.15, 0.0], [0.158, 0.08], [0.17, 0.2], [0.19, 0.33], [0.2, 0.42], [0.17, 0.5], [0.09, 0.545], [0.001, 0.55]], 1.12, 0.68, 28), M.top, this.torso);
-    mesh(new THREE.BoxGeometry(0.012, 0.5, 0.012), M.metal, this.torso, 0, 0.27, 0.133); // zip
-    mesh(new THREE.TorusGeometry(0.075, 0.022, 8, 20, Math.PI * 1.4).rotateX(Math.PI / 2).rotateY(Math.PI * 0.8), M.top, this.torso, 0, 0.54, 0.005); // collar
-    for (const s of [1, -1]) { mesh(new THREE.BoxGeometry(0.09, 0.008, 0.02).rotateZ(-0.35 * s), M.trim, this.torso, 0.09 * s, 0.13, 0.115); } // pocket flaps
-    mesh(new THREE.TorusGeometry(0.152, 0.018, 6, 28).rotateX(Math.PI / 2).scale(1.12, 1, 0.69), M.top, this.torso, 0, 0.01, 0); // hem
+    const tp = fem
+      ? [[0.001, 0.0], [0.15 * waist, 0.0], [0.15 * waist, 0.08], [0.158 * waist, 0.2], [0.185, 0.3], [0.19, 0.36], [0.17, 0.44], [0.15, 0.5], [0.08, 0.545], [0.001, 0.55]]
+      : [[0.001, 0.0], [0.15 * hipW, 0.0], [0.158 * waist, 0.08], [0.17 * waist, 0.2], [0.19 * chest, 0.33], [0.2 * chest, 0.42], [0.17, 0.5], [0.09, 0.545], [0.001, 0.55]];
+    mesh(lathe(tp, wide, fem ? 0.72 : heavy ? 0.8 : 0.68, 28), M.top, this.torso);
+    // shoulder line: carries the chest out to the arms so they don't hang off a coat hanger
+    mesh(ball(0.1, (shoulderX + 0.035) / 0.1, 0.52, fem ? 0.75 : heavy ? 0.82 : 0.72, 24, 12), M.top, this.torso, 0, 0.47, -0.005);
+    if (fem) mesh(ball(0.1, 1.25, 0.5, 0.42, 18, 10), M.top, this.torso, 0, 0.34, 0.07); // bust
+    const front = (fem ? 0.72 : heavy ? 0.8 : 0.68) * (heavy ? 0.2 : 0.19) + 0.003;
+    if (style === 'jacket' || coat) {
+      mesh(new THREE.BoxGeometry(0.012, coat ? 0.52 : 0.5, 0.012), coat ? M.top : M.metal, this.torso, 0, 0.27, front - 0.003); // zip / placket
+      mesh(new THREE.TorusGeometry(0.075, 0.022, 8, 20, Math.PI * 1.4).rotateX(Math.PI / 2).rotateY(Math.PI * 0.8), M.top, this.torso, 0, 0.54, 0.005); // collar
+    }
+    if (style === 'jacket') for (const s of [1, -1]) { mesh(new THREE.BoxGeometry(0.09, 0.008, 0.02).rotateZ(-0.35 * s), M.trim, this.torso, 0.09 * s, 0.13, front - 0.018); } // pocket flaps
+    if (coat) {
+      for (let i = 0; i < 4; i++) mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.006, 10).rotateX(Math.PI / 2), M.trim, this.torso, 0.03, 0.1 + i * 0.1, front + 0.002); // buttons
+      for (const s of [1, -1]) mesh(new THREE.BoxGeometry(0.06, 0.16, 0.012).rotateZ(0.5 * s), M.top, this.torso, 0.06 * s, 0.45, front - 0.012); // lapels
+      // the coat's skirt hangs from the hips past mid-thigh
+      mesh(lathe([[0.16 * hipW, 0.1], [0.175 * hipW, 0.0], [0.2, -0.18], [0.215, -0.3], [0.2, -0.305]], wide * 0.95, 0.82, 26), M.top, this.hips);
+    }
+    if (hoodie) {
+      mesh(new THREE.TorusGeometry(0.1, 0.04, 8, 18, Math.PI * 1.3).rotateX(Math.PI / 2).rotateZ(Math.PI).rotateY(Math.PI * 0.85 + Math.PI), M.top, this.torso, 0, 0.53, -0.04); // hood bunched at the back
+      mesh(new THREE.BoxGeometry(0.2, 0.12, 0.02), M.top, this.torso, 0, 0.11, front - 0.004); // front pocket
+      mesh(new THREE.BoxGeometry(0.2, 0.006, 0.022), M.trim, this.torso, 0, 0.17, front - 0.002);
+      for (const s of [1, -1]) mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.14, 6), M.lace, this.torso, 0.03 * s, 0.45, front + 0.004); // drawstrings
+    }
+    if (style === 'tee') {
+      mesh(new THREE.TorusGeometry(0.07, 0.01, 6, 20).rotateX(Math.PI / 2).scale(1, 1, 0.9), M.trim, this.torso, 0, 0.545, 0.004); // crew neck
+      if (!fem) mesh(new THREE.BoxGeometry(0.05, 0.05, 0.004), M.trim, this.torso, 0.08, 0.38, front - 0.006); // chest pocket
+    }
+    mesh(new THREE.TorusGeometry(0.152 * (fem ? waist : hipW), 0.018, 6, 28).rotateX(Math.PI / 2).scale(wide, 1, fem ? 0.72 : 0.69), M.top, this.torso, 0, 0.01, 0); // hem
     // neck and head
     this.torso.add(this.neck); this.neck.position.y = 0.56;
-    mesh(lathe([[0.058, -0.04], [0.054, 0.04], [0.05, 0.1]], 1, 0.95, 14), M.skin, this.neck);
+    mesh(lathe([[0.058, -0.04], [0.054, 0.04], [0.05, 0.1]], fem ? 0.88 : heavy ? 1.12 : 1, 0.95, 14), M.skin, this.neck);
     this.neck.add(this.head); this.head.position.y = 0.17;
-    mesh(headGeo(), M.skin, this.head);
-    mesh(hairGeo(), M.hair, this.head);
+    const hg = headGeo(); if (fem) hg.scale(0.95, 0.97, 0.96); else if (heavy) hg.scale(1.05, 1, 1.02);
+    mesh(hg, M.skin, this.head);
+    const hair = hairGeo(); if (hs === 'buzz') hair.scale(0.975, 0.96, 0.975); if (hs === 'curly') hair.scale(1.12, 1.12, 1.1); if (hs !== 'bald') mesh(hair, M.hair, this.head);
+    if (hs === 'long') mesh(longHairGeo(), M.hair, this.head);
+    if (hs === 'bun') { mesh(ball(0.052, 1, 0.9, 1, 12, 10), M.hair, this.head, 0, 0.1, -0.09); }
+    if (hs === 'pony') { mesh(new THREE.CapsuleGeometry(0.028, 0.16, 4, 10).rotateX(0.35), M.hair, this.head, 0, -0.03, -0.14); }
+    if (look.beard) { mesh(beardGeo(), M.hair, this.head); mesh(new THREE.CapsuleGeometry(0.007, 0.04, 3, 8).rotateZ(Math.PI / 2).scale(1, 1.2, 0.7), M.hair, this.head, 0, -0.038, 0.105); }
     for (const s of [1, -1]) {
       mesh(ball(0.026, 0.45, 1, 0.75, 10, 8), M.skin, this.head, 0.108 * s, 0.0, -0.005); // ears
       mesh(ball(0.0125, 1.15, 0.7, 0.5, 12, 10), M.white, this.head, 0.035 * s, 0.022, 0.097);
       mesh(ball(0.0072, 1, 1, 0.5, 10, 8), M.iris, this.head, 0.035 * s, 0.022, 0.1025);
-      mesh(new THREE.BoxGeometry(0.036, 0.008, 0.01).rotateZ(0.1 * s), M.hair, this.head, 0.04 * s, 0.047, 0.104); // brows
+      mesh(ball(0.0035, 1, 1, 0.5, 6, 5), M.eye, this.head, 0.035 * s, 0.022, 0.106); // pupil
+      // upper lid: skin shell over the top of the eye, and a lash line
+      mesh(new THREE.SphereGeometry(0.0145, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.42).rotateX(0.5).scale(1.15, 0.75, 0.62), M.skin, this.head, 0.035 * s, 0.024, 0.097);
+      mesh(new THREE.TorusGeometry(0.0135, 0.0018, 4, 12, Math.PI).rotateZ(0).scale(1.1, 0.55, 1), M.eye, this.head, 0.035 * s, 0.022, 0.1028);
+      // arched brow
+      mesh(new THREE.TorusGeometry(0.022, fem ? 0.0028 : 0.0042, 5, 10, Math.PI * 0.7).rotateZ(Math.PI * 0.15).scale(1, 0.45, 1).rotateY(-0.25 * s), M.hair, this.head, 0.038 * s, 0.036, 0.103);
     }
     mesh(noseGeo(), M.skin, this.head, 0, -0.008, 0.108);
-    mesh(new THREE.CapsuleGeometry(0.007, 0.03, 3, 8).rotateZ(Math.PI / 2).scale(1, 1, 0.6), M.lip, this.head, 0, -0.052, 0.098);
+    // lips: fuller lower lip, thinner upper lip, a dark line between
+    mesh(new THREE.CapsuleGeometry(0.0055, 0.028, 3, 8).rotateZ(Math.PI / 2).scale(1, 0.9, 0.6), M.lip, this.head, 0, -0.047, 0.1);
+    mesh(new THREE.CapsuleGeometry(0.0072, 0.024, 3, 8).rotateZ(Math.PI / 2).scale(1, 0.9, 0.6), M.lip, this.head, 0, -0.058, 0.098);
+    mesh(new THREE.BoxGeometry(0.034, 0.0016, 0.004), M.eye, this.head, 0, -0.0525, 0.1025);
     // arms, hands
     for (const [arm, fore, s] of [[this.armL, this.foreL, 1], [this.armR, this.foreR, -1]] as const) {
-      this.torso.add(arm); arm.position.set(0.22 * s, 0.46, 0);
-      mesh(ball(0.06, 1, 0.9, 0.95), M.top, arm, -0.012 * s, -0.02, 0); // shoulder
-      mesh(lathe([[0.001, -0.3], [0.048, -0.3], [0.052, -0.24], [0.057, -0.12], [0.058, -0.03], [0.001, -0.01]], 1, 1, 16), M.top, arm);
+      this.torso.add(arm); arm.position.set(shoulderX * s, 0.46, 0);
+      const aw = heavy ? 1.15 : fem ? 0.86 : 1;
+      mesh(ball(0.06 * aw, 1, 0.9, 0.95), M.top, arm, -0.012 * s, -0.02, 0); // shoulder
+      if (longSleeve) mesh(lathe([[0.001, -0.3], [0.048, -0.3], [0.052, -0.24], [0.057, -0.12], [0.058, -0.03], [0.001, -0.01]], aw, aw, 16), M.top, arm);
+      else {
+        mesh(lathe([[0.001, -0.15], [0.06, -0.15], [0.062, -0.1], [0.062, -0.03], [0.001, -0.01]], aw, aw, 16), M.top, arm); // short sleeve
+        mesh(lathe([[0.001, -0.3], [0.044, -0.3], [0.048, -0.24], [0.052, -0.12], [0.001, -0.1]], aw, aw, 16), M.skin, arm);
+      }
       arm.add(fore); fore.position.y = -0.29;
-      mesh(lathe([[0.001, -0.25], [0.032, -0.25], [0.038, -0.19], [0.047, -0.08], [0.046, -0.01], [0.001, 0.0]], 1.05, 0.9, 16), M.skin, fore);
-      mesh(new THREE.TorusGeometry(0.047, 0.012, 6, 16).rotateX(Math.PI / 2), M.top, fore, 0, -0.17, 0); // cuff
-      if (s > 0) mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.022, 14), M.trim, fore, 0, -0.215, 0); // watch
+      mesh(lathe([[0.001, -0.25], [0.032, -0.25], [0.038, -0.19], [0.047, -0.08], [0.046, -0.01], [0.001, 0.0]], 1.05 * aw, 0.9 * aw, 16), M.skin, fore);
+      if (style === 'jacket') mesh(new THREE.TorusGeometry(0.047, 0.012, 6, 16).rotateX(Math.PI / 2), M.top, fore, 0, -0.17, 0); // pushed-up cuff
+      else if (longSleeve) { // sleeve down to the wrist
+        mesh(lathe([[0.001, -0.23], [0.042, -0.23], [0.046, -0.19], [0.053, -0.08], [0.052, -0.01], [0.001, 0.0]], 1.05 * aw, 0.95 * aw, 16), M.top, fore);
+        mesh(new THREE.TorusGeometry(0.04, 0.009, 6, 16).rotateX(Math.PI / 2), hoodie ? M.trim : M.top, fore, 0, -0.225, 0);
+      }
+      if (s > 0 && (style === 'jacket' || style === 'tee')) mesh(new THREE.CylinderGeometry(0.037, 0.037, 0.022, 14), M.trim, fore, 0, -0.215, 0); // watch
       const w = buildHand(fore, M.skin, s, mesh); if (s > 0) this.wristL = w; else this.wristR = w;
     }
     // the weapon mount sits in the closed right fist
     this.wristR.add(this.handR); this.handR.position.copy(MOUNT);
-    // legs, jeans, sneakers
+    // legs, trousers / shorts / bare legs under a skirt, shoes
     for (const [leg, shin, s] of [[this.legL, this.shinL, 1], [this.legR, this.shinR, -1]] as const) {
-      this.hips.add(leg); leg.position.set(0.1 * s, -0.06, 0);
-      mesh(lathe([[0.001, -0.43], [0.06, -0.43], [0.066, -0.34], [0.08, -0.18], [0.09, -0.04], [0.085, 0.02], [0.001, 0.03]], 1, 1, 18), M.legs, leg);
-      mesh(new THREE.BoxGeometry(0.004, 0.4, 0.004), M.trim, leg, 0.088 * s, -0.2, 0); // seam
+      this.hips.add(leg); leg.position.set((fem ? 0.095 : 0.1) * s * (heavy ? 1.08 : 1), -0.06, 0);
+      const lw = heavy ? 1.15 : fem ? 0.92 : 1;
+      if (pants === 'shorts') { // shorts over the thigh, bare knee below
+        mesh(lathe([[0.001, -0.34], [0.07, -0.34], [0.08, -0.18], [0.093, -0.04], [0.088, 0.02], [0.001, 0.03]], lw * 1.04, lw * 1.04, 18), M.legs, leg);
+        mesh(new THREE.TorusGeometry(0.07 * lw * 1.04, 0.009, 6, 16).rotateX(Math.PI / 2), M.legs, leg, 0, -0.335, 0);
+        mesh(lathe([[0.001, -0.43], [0.058, -0.43], [0.064, -0.36], [0.068, -0.3], [0.001, -0.28]], lw, lw, 16), M.skin, leg);
+      } else mesh(lathe([[0.001, -0.43], [0.06, -0.43], [0.066, -0.34], [0.08, -0.18], [0.09, -0.04], [0.085, 0.02], [0.001, 0.03]], lw, lw, 18), pants === 'skirt' ? M.skin : M.legs, leg);
+      if (pants === 'jeans') mesh(new THREE.BoxGeometry(0.004, 0.4, 0.004), M.trim, leg, 0.088 * s * lw, -0.2, 0); // seam
       leg.add(shin); shin.position.y = -0.42;
-      mesh(lathe([[0.001, -0.4], [0.058, -0.4], [0.054, -0.3], [0.06, -0.15], [0.064, -0.04], [0.062, 0.02], [0.001, 0.03]], 1, 1.05, 18), M.legs, shin);
-      mesh(new THREE.TorusGeometry(0.057, 0.01, 6, 16).rotateX(Math.PI / 2), M.legs, shin, 0, -0.39, 0); // hem
+      mesh(lathe([[0.001, -0.4], [0.058, -0.4], [0.054, -0.3], [0.06, -0.15], [0.064, -0.04], [0.062, 0.02], [0.001, 0.03]], lw, lw * 1.05, 18), legsSkin, shin);
+      if (pants === 'jeans') mesh(new THREE.TorusGeometry(0.057, 0.01, 6, 16).rotateX(Math.PI / 2), M.legs, shin, 0, -0.39, 0); // hem
+      else mesh(new THREE.TorusGeometry(0.054, 0.012, 6, 16).rotateX(Math.PI / 2), M.lace, shin, 0, -0.38, 0); // sock
       const shoe = new THREE.Group(); shoe.position.set(0, -0.43, 0.035); shin.add(shoe); if (s > 0) this.footL = shoe; else this.footR = shoe;
-      mesh(new THREE.CapsuleGeometry(0.052, 0.16, 4, 14).rotateX(Math.PI / 2).scale(1, 0.42, 1), M.sole, shoe, 0, -0.012, 0.005);
-      mesh(new THREE.CapsuleGeometry(0.047, 0.13, 4, 14).rotateX(Math.PI / 2).scale(1, 0.75, 1), M.shoes, shoe, 0, 0.02, -0.005);
-      for (let i = 0; i < 4; i++) mesh(new THREE.BoxGeometry(0.05, 0.005, 0.008), M.lace, shoe, 0, 0.054 - i * 0.004, 0.06 - i * 0.022);
+      const fs = fem ? 0.9 : 1;
+      mesh(new THREE.CapsuleGeometry(0.052 * fs, 0.16 * fs, 4, 14).rotateX(Math.PI / 2).scale(1, 0.42, 1), M.sole, shoe, 0, -0.012, 0.005);
+      mesh(new THREE.CapsuleGeometry(0.047 * fs, 0.13 * fs, 4, 14).rotateX(Math.PI / 2).scale(1, 0.75, 1), M.shoes, shoe, 0, 0.02, -0.005);
+      for (let i = 0; i < 4; i++) mesh(new THREE.BoxGeometry(0.05 * fs, 0.005, 0.008), M.lace, shoe, 0, 0.054 - i * 0.004, (0.06 - i * 0.022) * fs);
     }
     this.torso.add(this.extras);
     for (const k of Avatar.JOINTS) (this as any)[k].name = k;
