@@ -34,6 +34,7 @@ import { Roads } from './npc/roads';
 import { Traffic } from './npc/traffic';
 import { Police } from './npc/police';
 import { Robbery } from './world/robbery';
+import { Trolleys, Train } from './world/trolleys';
 
 const BASE = (import.meta as any).env?.BASE_URL ?? './';
 const WORLD = BASE + 'world/';
@@ -122,6 +123,10 @@ export class Game {
     await loadCarModels(BASE);
     const show = await (await fetch(WORLD + 'showcase.json')).json().catch(() => null);
     if (show?.places) this.showcase = new Showcase(show, { phys: this.phys, terrain: this.streamer.terrain, scene: this.gfx.scene, streets: this.streamer.streets, nearestStreet: (x, z, r) => this.nearestStreet(x, z, r) });
+
+    // the Green Line: real B, C, D and E branch tracks and stops
+    const transit = await (await fetch(WORLD + 'transit.json')).json().catch(() => null);
+    if (transit?.tracks) this.trolleys = new Trolleys({ phys: this.phys, scene: this.gfx.scene, height: (x, z) => this.streamer.terrain.height(x, z), night: () => this.gfx.nightness, ding: (v) => this.audio.ding(v) }, transit);
 
     // stream the neighbourhood before dropping the player in
     const focus = this.home.clone();
@@ -340,11 +345,11 @@ export class Game {
     const s = this.nearestStreet(x, z, 400); return s ? { x: s.x, z: s.z } : { x, z };
   }
   private prevCarVel = new THREE.Vector3();
-  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
+  peds!: Peds; roads!: Roads; traffic!: Traffic; police!: Police; robbery!: Robbery; private robHelp = ''; trolleys: Trolleys | null = null; ride: { T: Train; sec: number } | null = null; private rideHelp = ''; private rideNext = ''; private bustedT = 0; cred!: Cred; private driftT = 0; private parkedTmp: ParkedCar[] = [];
   private stuckT = 0; private stuckCheck = 0; private lastPos = new THREE.Vector3();
   /** If the player is caught inside geometry, or pressing to move but not moving, put them on open ground. */
   private unstick(dt: number, wantMove: boolean) {
-    const P = this.player; if (!P || this.car || P.dead || this.waitGround || this.robbery?.inside) { this.stuckT = 0; return; }
+    const P = this.player; if (!P || this.car || this.ride || P.dead || this.waitGround || this.robbery?.inside) { this.stuckT = 0; return; }
     this.stuckCheck -= dt; if (this.stuckCheck > 0) return; this.stuckCheck = 0.5;
     const inside = !this.openAt(P.pos.x, P.pos.z) && P.pos.y < this.groundY(P.pos.x, P.pos.z) + 2.5;
     const moved = Math.hypot(P.pos.x - this.lastPos.x, P.pos.z - this.lastPos.z); this.lastPos.copy(P.pos);
@@ -377,7 +382,7 @@ export class Game {
     }
     if (I.enabled) {
       if (I.hit('Enter', 'KeyY')) this.hud.openChat();
-      if (I.hit('KeyF')) this.car ? this.exitCar() : this.tryEnter();
+      if (I.hit('KeyF')) { if (this.ride) this.leaveTrain(true); else this.car ? this.exitCar() : this.tryEnter(); }
       if (I.hit('KeyV')) { const own = this.store.profile.owned.find((id) => id.startsWith('v_') && id === this.store.profile.equip.vehicle) ?? this.store.profile.owned.find((id) => id.startsWith('v_')); if (own) this.deliverCar(ITEM[own].data!.model as string); else this.hud.toast('You do not own a car yet. Buy one in the shop (I), or press F next to a parked car.'); }
       if (I.hit('KeyH') && this.car) { if (this.car.T.id === 'police') this.car.siren = !this.car.siren; else this.car.lightsOn = !this.car.lightsOn; }
       if (I.hit('Tab') && this.car) this.cam.cycleCar();
@@ -392,7 +397,7 @@ export class Game {
     const fp = this.car ? (({ x, z }) => ({ x, z }))(this.car.body.translation()) : P.pos;
     const ready = this.streamer.groundReady(fp.x, fp.z) || this.inRegion(fp);
     if (!ready && !this.waitGround) { this.waitGround = true; this.hud.help('Loading this part of Brookline…'); }
-    if (ready && this.waitGround) { this.waitGround = false; if (!this.car && !this.robbery.inside) { const o = this.openSpot(P.pos.x, P.pos.z); const y = this.groundY(o.x, o.z); if (o.x !== P.pos.x || o.z !== P.pos.z || P.pos.y < y + 0.5 || P.pos.y > y + 40) P.teleport(o.x, y, o.z); } this.hud.help(''); }
+    if (ready && this.waitGround) { this.waitGround = false; if (!this.car && !this.ride && !this.robbery.inside) { const o = this.openSpot(P.pos.x, P.pos.z); const y = this.groundY(o.x, o.z); if (o.x !== P.pos.x || o.z !== P.pos.z || P.pos.y < y + 0.5 || P.pos.y > y + 40) P.teleport(o.x, y, o.z); } this.hud.help(''); }
 
     // ---- input to the player or the car
     const wantAim = I.enabled && I.mouse.right && !this.car && !P.dead;
@@ -407,7 +412,7 @@ export class Game {
     if (!this.waitGround) {
       this.phys.advance(dt, (h) => {
         for (const v of locals) { v.snap(); v.drive(h, v === this.car && !P.dead ? drive : v.auto ?? IDLE); }
-        if (!this.car) { P.step(h, { ...move, jump: jumped }); jumped = false; }
+        if (!this.car && !this.ride) { P.step(h, { ...move, jump: jumped }); jumped = false; }
       });
     } else if (this.car) { const p = this.car.body.translation(); this.car.body.setTranslation({ x: p.x, y: Math.max(p.y, this.streamer.terrain.height(p.x, p.z) + 0.6), z: p.z }, true); this.car.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
     const alpha = this.phys.alpha;
@@ -425,21 +430,23 @@ export class Game {
 
     // ---- render positions
     for (const v of this.vehicles.values()) v.render(alpha, this.gfx.nightness, dt, this.time);
-    if (!this.car) P.render(alpha, dt, this.aiming, -this.cam.pitch);
+    if (this.ride) this.rideTick(dt);
+    else if (!this.car) P.render(alpha, dt, this.aiming, -this.cam.pitch);
     else P.avatar.animate(dt, 0, { grounded: true, aiming: false, pitch: 0, seated: true });
     this.syncRemotes(dt);
 
     // ---- camera
-    if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.T.L, this.car.body);
+    if (this.ride) { const T = this.ride.T; this.cam.inCar(dt, T.pos.clone().setY(T.pos.y + 2.6), T.quat, T.yaw, T.v, new THREE.Vector3(1.5, -0.6, 0.6), 30, T.secs[0].body); }
+    else if (this.car) this.cam.inCar(dt, this.car.group.position, this.car.group.quaternion, this.car.yaw(), this.car.speed(), this.car.M.seat, this.car.T.L, this.car.body);
     else this.cam.onFoot(dt, P.eye(), this.aiming, this.scoped, P.body);
     if (this.debugCam) { this.gfx.camera.position.copy(this.debugCam.p); this.gfx.camera.lookAt(this.debugCam.t); }
     if (this.shakeT > 0) { this.shakeT = Math.max(0, this.shakeT - dt * 0.3); const s = this.shakeT * 0.3, c = this.gfx.camera.position; c.x += (Math.random() - 0.5) * s; c.y += (Math.random() - 0.5) * s; c.z += (Math.random() - 0.5) * s; }
-    P.avatar.root.visible = !(this.scoped && !this.car) && !(this.car && this.cam.carView === 'interior');
+    P.avatar.root.visible = !this.ride && !(this.scoped && !this.car) && !(this.car && this.cam.carView === 'interior');
 
     // ---- weapons
     this.fireT -= dt;
     if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) this.finishReload(); }
-    if (!this.car && !P.dead && I.enabled && I.locked && !this.waitGround) {
+    if (!this.car && !this.ride && !P.dead && I.enabled && I.locked && !this.waitGround) {
       const want = def.auto ? I.mouse.left : I.mouse.leftPressed;
       if (want && this.fireT <= 0 && this.reloadT <= 0) this.shoot(def);
     }
@@ -447,6 +454,8 @@ export class Game {
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
     this.demo.update(dt); this.shopTick(dt, U.time.value);
+    this.trolleys?.update(dt, this.car ? this.car.pos() : P.pos, this.gfx.camera.position, this.ride?.T ?? null);
+    if (!this.ride && !this.car && !P.dead && this.trolleys && !this.robbery.inside) this.trainStop(I.enabled && I.hit('KeyE'));
 
     // ---- world
     const focus = this.car ? this.car.pos() : P.pos;
@@ -463,7 +472,7 @@ export class Game {
 
     // ---- death
     if (P.dead) {
-      if (this.deadT === 0) { this.hud.dead(true); if (this.car) this.exitCar(true); }
+      if (this.deadT === 0) { this.hud.dead(true); if (this.car) this.exitCar(true); if (this.ride) this.leaveTrain(false, true); }
       this.deadT += dt; if (this.deadT > 4.5) this.respawn();
     }
 
@@ -493,6 +502,7 @@ export class Game {
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
     for (const v of this.vehicles.values()) if (!v.remote && v !== this.car && !v.auto) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
     // police: flashing red and blue while the chase is on
+    if (this.trolleys) for (const t of this.trolleys.blips()) blips.push({ x: t.x, z: t.z, color: '#00a651', size: 5 });
     for (const a of this.robbery.blips().atms) blips.push({ x: a.x, z: a.z, color: '#3fe07a', size: 3 });
     if (this.police.level > 0) { const c = Math.floor(this.time * 4) % 2 ? '#ff3b3b' : '#3b7bff'; for (const d of this.traffic.cops()) blips.push({ x: d.v.pos().x, z: d.v.pos().z, color: c, size: 5 }); for (const o of this.peds.cops()) blips.push({ x: o.pos.x, z: o.pos.z, color: c, size: 3 }); }
     for (const r of this.remotes.values()) blips.push({ x: r.avatar.root.position.x, z: r.avatar.root.position.z, color: '#ff5a5a', label: r.name, size: 5 });
@@ -500,7 +510,9 @@ export class Game {
     // heading: map rotates so the way we face points up. Forward on foot is (sin yaw, cos yaw); north is -z.
     const yaw = this.car ? this.car.yaw() + Math.PI / 2 : this.cam.footYaw();
     this.hud.drawMap(focus.x, focus.z, Math.PI - yaw, blips);
-    this.hud.keys(this.car?.plane
+    this.hud.keys(this.ride
+      ? [['E', 'get off at a stop'], ['F', 'jump off'], ['Mouse', 'look around'], ['M', 'map'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
+      : this.car?.plane
       ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car
       ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ['Space', 'handbrake'], ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
@@ -685,6 +697,49 @@ export class Game {
     if (this.delivered === v.id) this.delivered = null;
     this.wrecks = this.wrecks.filter((w) => w.v !== v);
   }
+  // ------------------------------------------------------------------ riding the Green Line
+  private trainStop(pressE: boolean) {
+    const P = this.player; const b = this.trolleys!.beside(P.pos); let msg = '';
+    if (b) {
+      const T = b.T;
+      if (this.trolleys!.stopped(T)) {
+        msg = `E: ride the ${T.path.line} train to ${this.trolleys!.dest(T)} ($2)`;
+        if (pressE) {
+          if (this.store.profile.money < 2) { this.hud.toast('You need $2 for the fare.'); }
+          else { this.store.earnLocal(-2, 0); this.audio.cash(); this.boardTrain(T, b.sec); msg = ''; }
+        }
+      } else msg = 'Wait for the train to stop, then press E to get on';
+    }
+    if (msg !== this.rideHelp) { this.rideHelp = msg; this.hud.help(msg); }
+  }
+  private boardTrain(T: Train, sec: number) {
+    const P = this.player; this.ride = { T, sec }; P.inVehicle = true; P.setCollide(false); this.player.avatar.setWeapon(null);
+    this.cam.syncFromCar(T.yaw); this.cam.yaw = T.yaw; this.cam.pitch = 0.2; this.rideNext = '';
+    this.hud.toast(`Green Line ${T.path.line} train to ${this.trolleys!.dest(T)}. Press E at a stop to get off.`, 'radio'); this.rideHelp = '';
+  }
+  private rideTick(dt: number) {
+    const R = this.ride!; const T = R.T; const P = this.player; const g = T.secs[R.sec].g;
+    P.teleport(g.position.x, g.position.y + 0.9, g.position.z); P.render(1, dt, false, 0);
+    const stopped = this.trolleys!.stopped(T); let msg = '';
+    if (stopped && T.atStop) msg = T.atStop === 'end of the line' ? `End of the line. E: get off · or stay on back to ${this.trolleys!.dest(T)}` : `${T.atStop}. E: get off here`;
+    else { const ns = this.trolleys!.nextStop(T); if (ns) { msg = `Next stop: ${ns.name}`; if (ns.name !== this.rideNext && Math.abs(ns.u - T.u) < 160) { this.rideNext = ns.name; this.hud.toast(`Next stop: ${ns.name}.`, 'radio'); this.audio.ding(0.4); } } }
+    if (msg !== this.rideHelp) { this.rideHelp = msg; this.hud.help(msg); }
+    if (this.input.enabled && this.input.hit('KeyE') && stopped) this.leaveTrain(false);
+  }
+  leaveTrain(jump: boolean, dead = false) {
+    const R = this.ride; if (!R) return; const T = R.T; const P = this.player;
+    const moving = T.v > 0.5;
+    if (jump && !moving) jump = false;
+    // step off on whichever side is clear
+    let out = this.trolleys!.stepOff(T, R.sec, 1);
+    const o2 = this.trolleys!.stepOff(T, R.sec, -1);
+    if (this.phys.ray({ x: out.x, y: out.y + 1.5, z: out.z }, { x: 0, y: -1, z: 0 }, 0.1, groups(G.PLAYER, G.WORLD | G.VEH | G.PROP))) out = o2;
+    this.ride = null; this.rideHelp = ''; this.hud.help('');
+    P.teleport(out.x, this.groundY(out.x, out.z), out.z); P.inVehicle = false; P.setCollide(true);
+    this.player.avatar.setWeapon(weaponModel(this.weapon), this.weapon);
+    if (!dead) { P.yaw = this.cam.yaw; if (jump) { this.hud.toast('You jumped off the moving train.'); if (T.v > 5) this.hurtMe((T.v - 5) * 4); } }
+  }
+
   private tryEnter() {
     const P = this.player; if (P.dead) return;
     let best: Vehicle | null = null, bd = 4.5;
