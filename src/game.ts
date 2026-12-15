@@ -393,7 +393,7 @@ export class Game {
     if (this.car?.tank && !this.car.dead) this.tankGun(dt, I.enabled && I.locked && I.mouse.leftPressed);
     P.avatar.spin(this.weapon === 'minigun' && I.enabled && I.mouse.left && !this.car, dt);
     this.weapons.update(dt, this.car ? this.car.body : P.body);
-    this.demo.update(dt);
+    this.demo.update(dt); this.shopTick(dt, U.time.value);
 
     // ---- world
     const focus = this.car ? this.car.pos() : P.pos;
@@ -434,6 +434,7 @@ export class Game {
     this.hud.set({ money: p.money, level: this.store.level, hp: P.health, ar: P.armor, weapon: this.car ? carLabel(this.car.T.id) : def.name, ammo: this.car ? (this.car.plane ? `altitude ${Math.max(0, Math.round(this.car.pos().y - this.streamer.terrain.height(this.car.pos().x, this.car.pos().z)))} m` : this.car.tank ? (this.car.gunCool > 0 ? 'main gun loading' : 'main gun ready (click)') : this.car.health < 100 ? `car ${Math.round(this.car.health)}%` : '') : ammo,
       loc: this.locationName(focus), clock: this.gfx.clock(), speed: this.car ? this.car.speed() : null, nitro: this.car && this.car.mods.nitro ? this.car.nitroFuel : null, aiming: this.aiming, scoped: this.scoped, fps: this.settings.showFps ? this.fps : undefined });
     const blips: Blip[] = [];
+    if (this.shopAt) blips.push({ x: this.shopAt.x, z: this.shopAt.z, color: '#3fe07a', label: 'Shop', size: 6 });
     for (const pk of this.pickups) blips.push({ x: pk.x, z: pk.z, color: '#3fcf6a', size: 4 });
     for (const v of this.vehicles.values()) if (!v.remote && v !== this.car) blips.push({ x: v.pos().x, z: v.pos().z, color: '#4aa3ff', size: 4 });
     for (const r of this.remotes.values()) blips.push({ x: r.avatar.root.position.x, z: r.avatar.root.position.z, color: '#ff5a5a', label: r.name, size: 5 });
@@ -629,6 +630,29 @@ export class Game {
     this.player.avatar.setWeapon(weaponModel(this.weapon));
     if (!eject) this.net.send({ t: 'exitVeh' });
   }
+  // ------------------------------------------------------------------ the shop you can walk into
+  private shopAt: THREE.Vector3 | null = null; private shopMark: THREE.Group | null = null; private inShopRing = false;
+  private placeShop() {
+    const o = this.openSpot(START.x + 12, START.z + 3); const y = this.groundY(o.x, o.z); this.shopAt = new THREE.Vector3(o.x, y, o.z);
+    const g = new THREE.Group(); g.position.copy(this.shopAt);
+    const glow = (c: number, o2: number) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o2, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.07, 10, 64).rotateX(Math.PI / 2), glow(0x3fe07a, 0.95)); ring.position.y = 0.08; g.add(ring);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(1.3, 48).rotateX(-Math.PI / 2), glow(0x3fe07a, 0.18)); disc.position.y = 0.06; g.add(disc);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.3, 4, 48, 1, true), glow(0x3fe07a, 0.12)); beam.position.y = 2; g.add(beam);
+    const c = document.createElement('canvas'); c.width = 256; c.height = 256; const x = c.getContext('2d')!;
+    x.fillStyle = '#3fe07a'; x.beginPath(); x.arc(128, 128, 112, 0, Math.PI * 2); x.fill(); x.fillStyle = '#0b2414'; x.font = 'bold 120px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('$', 128, 136);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, toneMapped: false, depthWrite: false })); icon.scale.set(0.9, 0.9, 1); icon.position.y = 2.6; g.add(icon);
+    g.userData = { ring, icon }; this.gfx.scene.add(g); this.shopMark = g;
+  }
+  private shopTick(dt: number, time: number) {
+    if (!this.shopAt) { if (!this.waitGround && this.streamer.groundReady(START.x, START.z)) this.placeShop(); return; }
+    const m = this.shopMark!; (m.userData.icon as THREE.Sprite).position.y = 2.6 + Math.sin(time * 2) * 0.15; (m.userData.ring as THREE.Mesh).scale.setScalar(1 + Math.sin(time * 3) * 0.04);
+    const P = this.player; const inside = !this.car && !P.dead && Math.hypot(P.pos.x - this.shopAt.x, P.pos.z - this.shopAt.z) < 1.4 && Math.abs(P.pos.y - this.shopAt.y) < 3;
+    if (inside && !this.inShopRing && !this.shop.open) { this.shop.toggle(true); this.audio.click(); }
+    this.inShopRing = inside;
+  }
+
   deliverCar(model: string) {
     const P = this.player; if (this.car) { this.hud.toast('Get out of this car first (F).'); return; }
     if (this.delivered) { const old = this.vehicles.get(this.delivered); if (old && old !== this.car) this.removeVehicle(old); }

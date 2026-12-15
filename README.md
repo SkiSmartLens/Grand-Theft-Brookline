@@ -12,6 +12,8 @@ Open the site and pick a version on the start screen:
   in multiplayer everyone in the session sees it fall.
 - **Tank** – buy the main battle tank in the shop (Vehicles), call it with V and get in with F. It drives on animated
   tracks and can turn on the spot; the turret follows the mouse and a click fires the main gun (3 s reload).
+- **Shop you can walk into** – a green ring with a $ sign on the sidewalk by the start (also on the map). Step
+  into it to open the shop; I still opens it anywhere.
 - **Light aircraft** – buy it in the shop (Vehicles), call it with V on a long straight road such as Beacon Street
   and get in with F. Hold W for full power, press Space to lift off past about 100 km/h, A/D bank and turn, Space pulls
   up and Shift pushes the nose down. The altitude shows where the ammo count usually is.
