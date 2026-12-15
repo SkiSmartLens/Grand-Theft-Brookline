@@ -188,6 +188,26 @@ export class Peds {
   /** the chase is over: officers holster and walk off */
   standDown() { for (const p of this.list) if (p.cop && p.state === 'cop') { p.av.setWeapon(null); this.rejoin(p); } }
 
+  /** a standing person outside the crowd (a taxi fare): animate it with the returned rig */
+  figure(text = '') {
+    const V = this.variant();
+    const rigRoot = V.rig.clone(true) as THREE.Group; const bones: THREE.Object3D[] = []; rigRoot.traverse((o) => bones.push(o));
+    const av = Avatar.rig(rigRoot);
+    const sk = new THREE.SkinnedMesh(V.geo, PED_MAT); sk.castShadow = true;
+    sk.bind(new THREE.Skeleton(bones as THREE.Bone[], V.boneInv), new THREE.Matrix4()); sk.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.4);
+    const root = new THREE.Group(); root.add(rigRoot); rigRoot.add(sk); rigRoot.scale.setScalar(V.height); root.rotation.order = 'YXZ';
+    if (text) { const b = bubble(text); b.position.set(0, 2.15, 0); root.add(b); }
+    return { root, av, dispose: () => { root.removeFromParent(); sk.skeleton.dispose(); } };
+  }
+  /** someone stepping out of a car on the curb: they join the crowd and walk off */
+  walkerAt(x: number, z: number) {
+    const n = this.H.roads.nearest(x, z); const y = this.H.groundY(x, z); if (!n || !isFinite(y)) return null;
+    const e = this.edges[n.edge]; const off = this.sidewalk(e.hw); this.at(n.edge, n.u, 1, 0, _v);
+    this.at(n.edge, Math.min(e.len, n.u + 1), 1, 0, _w); const dx = _w.x - _v.x, dz = _w.z - _v.z; // right of travel is (-dz, dx)
+    const side: 1 | -1 = (x - _v.x) * -dz + (z - _v.z) * dx >= 0 ? 1 : -1;
+    return this.add(x, y, z, n.edge, n.u, 1, side, off);
+  }
+
   /** a seated figure for a traffic car's driver's seat; posed once, no collider */
   driverFigure(cop = false) {
     const V = cop ? this.copVariant() : this.variant();

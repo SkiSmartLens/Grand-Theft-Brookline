@@ -24,6 +24,7 @@ export const CAR_TYPES: CarType[] = [
   { id: 'muscle', n: 'Muscle Car', L: 4.9, W: 1.94, H: 1.32, max: 70, acc: 13, grip: 6.8, mass: 1650, shape: 'muscle', drive: 'rwd', cols: ['#121417', '#7d1717', '#1b3b6f', '#d9d2c0', '#2f5d34'] },
   { id: 'tank', n: 'Main Battle Tank', L: 7.2, W: 3.6, H: 2.3, max: 19, acc: 6.5, grip: 9.5, mass: 24000, shape: 'tank', drive: 'awd', cols: ['#ffffff', '#e6dcc4', '#cfd6c0'] },
   { id: 'plane', n: 'Light Aircraft', L: 7.6, W: 1.5, H: 2.0, max: 70, acc: 9.5, grip: 7, mass: 1100, shape: 'plane', drive: 'awd', cols: ['#ffffff'] },
+  { id: 'taxi', n: 'Brookline Cab', L: 4.8, W: 1.86, H: 1.47, max: 54, acc: 9.5, grip: 7.2, mass: 1500, shape: 'taxi', drive: 'fwd', cols: ['#f2c230'] },
 ];
 export const TYPE_BY_ID: Record<string, number> = Object.fromEntries(CAR_TYPES.map((t, i) => [t.id, i]));
 /** shop vehicle -> car type */
@@ -133,6 +134,16 @@ export function buildCarModel(T: CarType): CarModel {
     trim.push(boxG(0.5, 0.06, 1.0, bxp, roof + 0.06, 0, [0.06, 0.06, 0.06]));
     bar = mergeGeometries([clean(boxG(0.32, 0.11, 0.38, bxp, roof + 0.14, -0.27, [0.1, 0.2, 1])), clean(boxG(0.32, 0.11, 0.38, bxp, roof + 0.14, 0.27, [1, 0.08, 0.08]))])!;
   }
+  if (s === 'taxi') {
+    // roof sign (lit at night like a light bar) and a checker band along both sides
+    const bxp = (xW - 0.6 + xDeck + 0.55) / 2 - 0.15;
+    trim.push(boxG(0.34, 0.05, 0.7, bxp, roof + 0.04, 0, [0.05, 0.05, 0.05]));
+    bar = mergeGeometries([clean(boxG(0.3, 0.2, 0.62, bxp, roof + 0.16, 0, [1, 0.92, 0.6])), clean(boxG(0.32, 0.04, 0.64, bxp, roof + 0.27, 0, [0.15, 0.15, 0.15]))])!;
+    for (const z of [1, -1]) for (let i = 0; i < 16; i++) for (const r of [0, 1]) {
+      const x = xW - 0.05 - i * 0.16 - 0.08; if (x < xDeck - 0.2) continue;
+      trim.push(boxG(0.16, 0.06, 0.01, x, belt - 0.27 + r * 0.06, z * (Wd / 2 + 0.002), (i + r) % 2 ? [0.9, 0.9, 0.88] : [0.03, 0.03, 0.03]));
+    }
+  }
   const tY = back === 'trunk' ? trunkY - 0.13 : belt - 0.14;
   for (const z of [1, -1]) {
     const hg = new THREE.SphereGeometry(0.13, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateZ(-Math.PI / 2).scale(0.5, 0.6, 1.25).translate(hl - 0.07, nose - 0.11, z * (Wd / 2 - 0.3));
@@ -194,7 +205,7 @@ export function paintMaterial(seams: number[], belt: number, hl: number) {
   m.customProgramCacheKey = () => 'carpaint';
   return m;
 }
-export const glassMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.03, metalness: 0.2, transmission: 0, transparent: true, opacity: 0.55, envMapIntensity: 1.6, depthWrite: false });
+export const glassMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.04, metalness: 0.35, transmission: 0, transparent: true, opacity: 0.8, envMapIntensity: 2.2, depthWrite: false, specularIntensity: 1, color: 0xb8c4d0 });
 export const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.35, envMapIntensity: 0.8 });
 export const interiorMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 });
 export const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2d8, emissiveIntensity: 0, roughness: 0.1, metalness: 0.4 });
