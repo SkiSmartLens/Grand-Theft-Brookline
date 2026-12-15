@@ -473,7 +473,7 @@ export class Game {
     // ---- world
     const focus = this.car ? this.car.pos() : P.pos;
     this.streamer.update(focus, dt, this.gfx.nightness, U.time.value);
-    this.gfx.update(dt, focus); lightPool?.update(dt, this.gfx.camera.position); glow.update(dt, this.gfx.camera.position, this.gfx.nightness);
+    this.gfx.update(dt, focus); lightPool?.update(dt, this.gfx.camera.position); glow.update(dt, this.gfx.camera.position, this.gfx.nightness); this.headBeams();
     for (const h of this.homes) h.update(this.gfx.nightness);
     this.showcase?.update(focus.x, focus.z, this.gfx.nightness, this.time * 1000);
     this.updateWrecks(dt);
@@ -662,6 +662,20 @@ export class Game {
     this.net.send({ t: 'boom', at: v3(at), w: 'car' });
     setTimeout(() => this.explosion(at, 7, 90, true), 0);
   }
+  private beamList: { p: THREE.Vector3; d: THREE.Vector3; on: number; k: number }[] = Array.from({ length: 8 }, () => ({ p: new THREE.Vector3(), d: new THREE.Vector3(), on: 0, k: 0 }));
+  /** headlights of the nearest cars light the road at night */
+  private headBeams() {
+    const night = this.gfx.nightness; if (night < 0.3) { glow.beams([]); return; }
+    const cam = this.gfx.camera.position, out: typeof this.beamList = [];
+    const cand = [...this.vehicles.values()].filter((v) => !v.dead && !v.plane).map((v) => ({ v, d: v.pos().distanceToSquared(cam) })).filter((c) => c.d < 120 * 120).sort((a, b) => a.d - b.d).slice(0, 4);
+    for (const { v } of cand) for (const side of [-1, 1]) {
+      const b = this.beamList[out.length]; const q = v.group.quaternion;
+      b.d.set(1, -0.07, 0).applyQuaternion(q).normalize();
+      b.p.set(v.T.L * 0.5, 0.75, side * 0.55 * (v.T.W ?? 1.8) / 1.8).applyQuaternion(q).add(v.pos()); b.on = Math.min(1, (night - 0.3) * 3); out.push(b);
+    }
+    glow.beams(out);
+  }
+
   private updateWrecks(dt: number) {
     for (let i = this.wrecks.length - 1; i >= 0; i--) {
       const w = this.wrecks[i]; w.t += dt; w.v.smokeT -= dt;

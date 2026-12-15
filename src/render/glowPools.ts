@@ -7,11 +7,16 @@ export const GLOW_N = 32;
 export const GU = {
   uGlow: { value: Array.from({ length: GLOW_N }, () => new THREE.Vector4()) },
   uGlowOn: { value: 0 },
+  uBeamP: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+  uBeamD: { value: Array.from({ length: 8 }, () => new THREE.Vector3(1, 0, 0)) },
 };
 
 /** GLSL: warm light from the pools at world point p with world normal n (call with uGlowOn > 0) */
-export const GLOW_GLSL = `uniform vec4 uGlow[${GLOW_N}];uniform float uGlowOn;
+export const GLOW_GLSL = `uniform vec4 uGlow[${GLOW_N}];uniform float uGlowOn;uniform vec4 uBeamP[8];uniform vec3 uBeamD[8];
 vec3 glowAt(vec3 p,vec3 n){vec3 acc=vec3(0.);
+  for(int i=0;i<8;i++){vec4 B=uBeamP[i];if(B.w<=0.)continue;vec3 d=p-B.xyz;float al=dot(d,uBeamD[i]);if(al<.3||al>48.)continue;
+    float r=length(d);vec3 u=d/r;float cone=smoothstep(.8,.94,dot(u,uBeamD[i]));
+    acc+=vec3(1.,.95,.86)*B.w*2.2*cone*sqrt(max(0.,dot(n,-u)))/(1.+.012*r*r)*(1.-smoothstep(28.,48.,al));}
   for(int i=0;i<${GLOW_N};i++){vec4 L=uGlow[i];if(L.w<=0.)continue;vec3 d=L.xyz-p;float r2=dot(d,d);if(r2>900.)continue;
     float nl=max(0.,dot(n,d*inversesqrt(r2)));float k=L.w>40.?1.:0.;
     acc+=mix(vec3(1.,.74,.46),vec3(1.,.86,.66),k)*(mod(L.w,40.))*nl/(r2+1.5)*(1.-smoothstep(300.,900.,r2));}
@@ -37,6 +42,11 @@ export class GlowPools {
     }
     _list.sort((a, b) => a.d - b.d);
     for (let i = 0; i < GLOW_N; i++) { const e = _list[i]; if (e) arr[i].set(e.s.x, e.s.y, e.s.z, e.s.s); else arr[i].w = 0; }
+  }
+  /** headlight beams of the cars nearest the camera, set every frame */
+  beams(list: { p: THREE.Vector3; d: THREE.Vector3; on: number }[]) {
+    const P = GU.uBeamP.value, D = GU.uBeamD.value;
+    for (let i = 0; i < 8; i++) { const b = list[i]; if (b) { P[i].set(b.p.x, b.p.y, b.p.z, b.on); D[i].copy(b.d); } else P[i].w = 0; }
   }
 }
 export const glow = new GlowPools();
