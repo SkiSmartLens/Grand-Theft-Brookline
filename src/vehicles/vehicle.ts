@@ -9,6 +9,7 @@ import { buildTank, tankPaint, TankRig } from './tank';
 import { buildPlane, planePaint, PlaneRig } from './plane';
 import { buildHeli, heliPaint, HeliRig } from './heli';
 import { buildBike, bikePaint, BikeRig, BIKE } from './bike';
+import { Wheelie } from './wheelie';
 
 export interface CarMods { engine: number; turbo: boolean; brakes: boolean; tires: boolean; suspension: boolean; armor: boolean; nitro: boolean; paint?: string; rims?: boolean; tint?: boolean; matte?: boolean }
 export const NO_MODS: CarMods = { engine: 0, turbo: false, brakes: false, tires: false, suspension: false, armor: false, nitro: false };
@@ -93,7 +94,7 @@ export class Vehicle {
   private conn: number[][]; private wr = 0.35; private glb = false; private rest = 0.3; private yOff = 0;
   private prev = { p: new THREE.Vector3(), q: new THREE.Quaternion() }; private cur = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
   tank?: TankRig; gunCool = 0;
-  plane?: PlaneRig; heli?: HeliRig; bike?: BikeRig; lean = 0; air = false; private fl = { roll: 0, pitch: 0, yaw: 0, thr: 0 };
+  plane?: PlaneRig; heli?: HeliRig; bike?: BikeRig; private wheelie = new Wheelie(); private gas = false; lean = 0; air = false; private fl = { roll: 0, pitch: 0, yaw: 0, thr: 0 };
   smokeT = 0; lastImpact = 0; dented = 0; cracked = false; private glassOrig: THREE.Material | null = null; onDamage?: (amount: number) => void;
   netTarget: { p: THREE.Vector3; q: THREE.Quaternion; v: THREE.Vector3; t: number } | null = null;
 
@@ -212,6 +213,7 @@ export class Vehicle {
     this.body.resetForces(false);
     if (this.dead) inp = { throttle: 0, brake: 0, steer: 0, handbrake: true, nitro: false };
     const T = this.T; const v = this.speed(); const vmax = this.maxSpeed;
+    this.gas = inp.throttle > 0;
     const steerMax = clamp(0.62 - Math.abs(v) * 0.0085, 0.16, 0.62);
     this.steer += clamp(inp.steer * steerMax - this.steer, -h * 3.2, h * 3.2);
     let force = 0; let brake = 0;
@@ -291,6 +293,17 @@ export class Vehicle {
     const av = this.body.angvel(); const a = new THREE.Vector3(av.x, av.y, av.z);
     const along = a.dot(fwd); const want = roll * 9; // roll rate that brings it back level
     a.addScaledVector(fwd, (want - along) * Math.min(1, h * 12));
+    // full gas would lift the front wheel (and hard braking the rear) until the bike flipped over: with only
+    // one wheel down, turn it back toward the road. The wheelie you see at 100 mph is drawn in render()
+    const f = this.ctrl.wheelIsInContact(0) || this.ctrl.wheelIsInContact(1), r = this.ctrl.wheelIsInContact(2) || this.ctrl.wheelIsInContact(3);
+    if (f !== r) {
+      const on = f ? 0 : 2; const n = this.ctrl.wheelContactNormal(this.ctrl.wheelIsInContact(on) ? on : on + 1);
+      if (n) {
+        const up = Math.asin(clamp(fwd.x * n.x + fwd.y * n.y + fwd.z * n.z, -1, 1)); // nose above the road
+        const rate = a.dot(side), back = -up * 10;
+        a.addScaledVector(side, (r ? Math.min(rate, back) : Math.max(rate, back)) - rate);
+      }
+    }
     this.body.setAngvel(a, true);
   }
   /** arcade flight: thrust along the nose, lift up to 1 g with airspeed, the air pulls the velocity
@@ -477,7 +490,9 @@ export class Vehicle {
       const v = this.remote ? 0 : this.speed(); const w = this.remote ? 0 : this.body.angvel().y;
       const want = this.dead ? 0 : clamp(-Math.atan2(v * w, 9.81), -0.72, 0.72);
       this.lean += (want - this.lean) * (1 - Math.exp(-8 * dt));
-      this.bike.update(this.remote ? 0 : this.ctrl.wheelRotation(2) ?? 0, this.remote ? 0 : this.steer * 0.8, this.lean, 0);
+      const nose = this.remote || this.dead ? 0 : this.wheelie.update(dt, v, this.gas, !!this.ctrl.wheelIsInContact(2));
+      this.bike.update(this.remote ? 0 : this.ctrl.wheelRotation(2) ?? 0, this.remote ? 0 : this.steer * 0.8, this.lean, nose);
+      this.bike.root.position.set(-BIKE.wb * (Math.cos(nose) - 1), -BIKE.wb * Math.sin(nose), 0); // pivot on the rear tyre
       if (!this.remote) { let sl = 0; for (let i = 0; i < n; i++) sl += this.ctrl.wheelSuspensionLength(i) ?? this.rest; this.chassis.position.y = 0.55 - sl / n - this.wr; }
     }
     if (this.tank) {
