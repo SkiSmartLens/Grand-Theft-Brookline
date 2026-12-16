@@ -594,10 +594,10 @@ export class Game {
     if (ready && this.waitGround) { this.waitGround = false; if (!this.car && !this.ride && !this.robbery.inside) { const o = this.openSpot(P.pos.x, P.pos.z); const y = this.groundY(o.x, o.z); if (o.x !== P.pos.x || o.z !== P.pos.z || P.pos.y < y + 0.5 || P.pos.y > y + 40) P.teleport(o.x, y, o.z); } this.hud.help(''); }
 
     // ---- input to the player or the car
-    const wantAim = I.enabled && I.mouse.right && !this.car && !P.dead;
+    const wantAim = I.enabled && (I.mouse.right || I.down('ShiftLeft', 'ShiftRight')) && !this.car && !this.ride && !P.dead;
     const def = WEAPONS[this.weapon]; this.aiming = wantAim && def.slot > 0; this.scoped = this.aiming && !!def.scope;
     this.unstick(dt, I.enabled && (I.down('KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight')));
-    const move = { fwd: I.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']), right: I.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']), sprint: I.down('ShiftLeft', 'ShiftRight'), jump: I.hit('Space'), crouch: I.down('KeyC', 'ControlLeft'), camYaw: this.cam.footYaw(), aiming: this.aiming };
+    const move = { fwd: I.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']), right: I.axis(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight']), sprint: I.sprinting() && !this.aiming, jump: I.hit('Space'), crouch: I.down('KeyC', 'ControlLeft'), camYaw: this.cam.footYaw(), aiming: this.aiming };
     const drive: DriveInput = { throttle: I.down('KeyW', 'ArrowUp') ? 1 : 0, brake: I.down('KeyS', 'ArrowDown') ? 1 : 0, steer: I.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']), handbrake: I.down('Space'), nitro: I.down('ShiftLeft', 'ShiftRight') };
     let jumped = move.jump;
     const locals = [...this.vehicles.values()].filter((v) => !v.remote);
@@ -772,7 +772,7 @@ export class Game {
       ? [['W', 'full power'], ['S', 'idle / brake'], ['A D', 'bank'], ['Space', 'pull up'], ['Shift', 'nose down'], ['F', 'get out'], ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
       : this.car
       ? [['W', 'gas'], ['S', 'brake'], ['A D', 'steer'], ...(this.car.bike ? [['Space', 'hop'], ['S in air', 'backflip'], ['W in air', 'frontflip'], ['A D in air', 'spin']] as [string, string][] : [['Space', 'handbrake'] as [string, string]]), ['Shift', 'nitro'], ['F', 'get out'], ['H', 'lights'], ['Q', 'radio'], ...(this.car.T.id === 'taxi' ? [['J', this.jobs.active ? 'off duty' : 'taxi fares'] as [string, string]] : []), ...(this.car.T.id === 'police' ? [['J', this.vigilante.active ? 'off duty' : 'vigilante calls'] as [string, string]] : []), ...(this.car.T.id === 'ambulance' ? [['J', this.medic.active ? 'off duty' : 'paramedic calls'] as [string, string]] : []), ...(this.car.T.id === 'bike' ? [['J', this.delivery.active ? 'end shift' : 'food delivery'] as [string, string]] : []), ...(this.car.T.id === 'firetruck' ? [['Click', 'water cannon'] as [string, string], ['J', this.fire.active ? 'off duty' : 'firefighter calls'] as [string, string]] : []), ['Tab', 'camera'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['O', 'full screen'], ['Esc', 'menu']]
-      : [['WASD', 'move'], ['Shift', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Right click', 'aim'], ['R', 'reload'], ['K', 'heal'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'bring your car'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
+      : [['WASD', 'move'], ['W W', 'sprint'], ['Space', 'jump'], ['Click', 'shoot'], ['Shift', 'aim / scope'], ['R', 'reload'], ['K', 'heal'], ['1-7', 'weapons'], ['F', 'take a car'], ['E', 'go into a shop'], ['V', 'bring your car'], ['M', 'map'], ['T', 'teleport'], ['I', 'shop'], ['Enter', 'chat'], ['O', 'full screen'], ['Esc', 'menu']]);
   }
 
   locationName(p: THREE.Vector3) {
