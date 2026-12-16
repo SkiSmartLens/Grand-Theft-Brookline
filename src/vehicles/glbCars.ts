@@ -40,6 +40,9 @@ export function glbCar(id: string, key = ''): GlbCar | undefined {
   return list[Math.min(list.length - 1, Math.floor(((r - mix) / (1 - mix)) * list.length))];
 }
 
+/** every loaded car model, for drawing them once before play starts */
+export const carModels = () => [...ready.values()].flatMap((l) => l.map((c) => c.template));
+
 export async function loadCarModels(base: string) {
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const tex = new THREE.TextureLoader();

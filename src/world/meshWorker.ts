@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 // Builds render geometry and collision data for one 500 m world tile, off the main thread.
 // Ported and extended from Ivaan's original buildBuildings / drapeTris / buildMarks code.
+import { splitCells, gridKey } from './cells';
 import { ShapeUtils, Vector2 } from 'three';
 import { unpack, type Arrays } from '../core/binfmt';
 import { Terrain } from './terrain';
@@ -431,6 +432,7 @@ function buildTile(m: TileMsg, A: Arrays, H: any) {
     }
   }
   put('bPos', gb.P.out()); put('bNrm', gb.N.out()); put('bCol', gb.C.out()); put('bWall', gb.W.out()); put('bInfo', gb.I.out()); put('bBase', gb.B.out());
+  { const c = splitCells(out.bPos, gridKey(out.bPos, 125)); put('bIdx', c.index); put('bCells', c.cells); }
   put('bR', new Float32Array(ranges));
   put('col', new Float32Array(colliders));
 

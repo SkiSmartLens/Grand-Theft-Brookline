@@ -22,12 +22,12 @@ import { glow } from './render/glowPools';
 import { Region } from './world/region';
 import { Showcase } from './world/showcase';
 import { Demolition } from './world/demolition';
-import { loadCarModels } from './vehicles/glbCars';
+import { loadCarModels, carModels } from './vehicles/glbCars';
 import { Player } from './player/player';
 import { Avatar, lookFromEquip } from './player/avatar';
 import { HAIR_STYLES, HAIR_COLORS } from '../shared/look';
 import { CameraRig } from './player/camera';
-import { Vehicle, DriveInput, typeIndex } from './vehicles/vehicle';
+import { Vehicle, DriveInput, typeIndex, vehicleVisual } from './vehicles/vehicle';
 import { CAR_TYPES, TYPE_BY_ID } from './vehicles/carModels';
 import { Weapons, weaponModel, Hit } from './weapons/weapons';
 import { WEAPONS, ITEM, WeaponDef } from '../shared/catalog';
@@ -365,6 +365,9 @@ export class Game {
     addEventListener('resize', () => this.gfx.resize());
     const wake = () => this.audio.start();
     addEventListener('pointerdown', wake); addEventListener('keydown', wake);
+    progress('Preparing the graphics', 0.97);
+    await Promise.race([this.textures, new Promise((r) => setTimeout(r, 8000))]); await new Promise((r) => setTimeout(r, 30));
+    this.gfx.update(0.001, this.home); this.gfx.warm([...carModels(), ...CAR_TYPES.map((t) => vehicleVisual(t.id))]);
     el('loading')?.classList.add('done');
     setTimeout(() => el('loading')?.remove(), 900);
     this.hud.help('Click to play · WASD move · F take a parked car · I shop · M map · Esc menu');
@@ -544,8 +547,8 @@ export class Game {
   // ------------------------------------------------------------------ frame
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
-    const dt = Math.min(0.1, (now - this.prevT) / 1000); this.prevT = now; this.time += dt;
-    try { this.tick(dt); this.gfx.adapt(dt); } catch (e) { console.error(e); }
+    const raw = (now - this.prevT) / 1000, dt = Math.min(0.1, raw); this.prevT = now; this.time += dt;
+    try { this.tick(dt); this.gfx.adapt(raw); } catch (e) { console.error(e); }
     this.input.endFrame();
   }
 
@@ -696,8 +699,10 @@ export class Game {
     this.hudT -= dt; this.helpT -= dt; if (this.helpT < 0 && this.helpT > -1 && !this.waitGround) { this.hud.help(''); this.helpT = -2; }
     if (this.hudT <= 0) { this.hudT = 0.1; this.drawHud(focus); }
 
-    if (!this.noRender) this.gfx.render();
+    if (!this.noRender) this.draw(focus);
   }
+
+  private draw(focus: THREE.Vector3) { this.streamer.cull(this.gfx.camera, focus, this.settings.shadows ? this.gfx.shadowRadius : 0); this.gfx.render(); }
 
   private menu(v: boolean) { this.hud.menu(v, this.settings, { room: this.net.room, players: this.remotes.size + 1, online: this.net.online, others: this.otherPlayers() }); }
   /** everyone else in the room, nearest first, for the menu's player list */

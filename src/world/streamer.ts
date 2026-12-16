@@ -11,6 +11,7 @@ import { treeModels, farTree, leafTexture, lampModel, signalModel, propModels, P
 import { CAR_TYPES, buildCarModel, wheelGeo, paintMaterial, glassMat, trimMat } from '../vehicles/carModels';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash } from '../core/math';
+import { splitCells, gridKey, CELL_STRIDE, type Cells } from './cells';
 
 export interface TileInfo { f: string; tx: number; tz: number; cx: number; cz: number; n: number; kb: number }
 export interface World { tiles: TileInfo[]; bounds: number[]; kinds: any; homeSites: any[]; pois: any; regions: any[]; tileSize: number; detailZones: any[]; credits: string[]; report: any }
@@ -27,24 +28,59 @@ export interface Tile {
 const KEY = (tx: number, tz: number) => tx + ',' + tz;
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color(), _up = new THREE.Vector3(0, 1, 0);
 
-/** an InstancedMesh that grows as needed */
+/** one mesh per cell, all sharing the same vertices and index; `pad` (m) allows for vertices that move later */
+function cellMeshes(g: THREE.BufferGeometry, c: Cells, mat: THREE.Material, pad = 0) {
+  const index = new THREE.BufferAttribute(c.index, 1), out: THREE.Mesh[] = [];
+  for (let o = 0; o < c.cells.length; o += CELL_STRIDE) {
+    const s = new THREE.BufferGeometry(); for (const k in g.attributes) s.setAttribute(k, g.attributes[k]);
+    s.setIndex(index); s.setDrawRange(c.cells[o], c.cells[o + 1]);
+    s.boundingBox = new THREE.Box3(new THREE.Vector3().fromArray(c.cells, o + 2), new THREE.Vector3().fromArray(c.cells, o + 5)).expandByScalar(pad);
+    s.boundingSphere = s.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(s, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; out.push(m);
+  }
+  return out;
+}
+
+/** which instances are worth drawing: those in the camera's view, plus shadow casters near the player */
+interface View { planes: THREE.Plane[]; x: number; z: number; shadow: number }
+
+/** an InstancedMesh that grows as needed. All instances stay in `all`; cull() copies the visible ones to the GPU buffer. */
 class Pool {
-  mesh: THREE.InstancedMesh; cap = 0;
+  mesh: THREE.InstancedMesh; cap = 0; private all = new Float32Array(0); private allCol: Float32Array | null = null; private n = 0; private r = 0;
   constructor(public parent: THREE.Object3D, public geo: THREE.BufferGeometry, public mat: THREE.Material | THREE.Material[], cap: number, public shadow = true, public colored = false) {
     this.mesh = this.make(cap);
   }
   private make(cap: number) {
     if (this.mesh) { this.parent.remove(this.mesh); this.mesh.dispose(); }
-    const m = new THREE.InstancedMesh(this.geo, this.mat, cap); m.count = 0; m.castShadow = this.shadow; m.receiveShadow = true; m.frustumCulled = true;
-    if (this.colored) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    const m = new THREE.InstancedMesh(this.geo, this.mat, cap); m.count = 0; m.castShadow = this.shadow; m.receiveShadow = true; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (this.colored) { m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage); this.allCol = new Float32Array(cap * 3); }
+    this.all = new Float32Array(cap * 16);
+    if (!this.geo.boundingSphere) this.geo.computeBoundingSphere(); this.r = this.geo.boundingSphere!.center.length() + this.geo.boundingSphere!.radius;
     this.cap = cap; this.parent.add(m); this.mesh = m; return m;
   }
-  begin(n: number) { if (n > this.cap) this.make(Math.ceil(n * 1.3)); this.mesh.count = 0; }
+  begin(n: number) { if (n > this.cap) this.make(Math.ceil(n * 1.3)); this.n = 0; }
   push(x: number, y: number, z: number, rot: number, s = 1, color?: THREE.Color) {
-    const i = this.mesh.count++; _q.setFromAxisAngle(_up, rot); _p.set(x, y, z); _s.set(s, s, s); _m.compose(_p, _q, _s); this.mesh.setMatrixAt(i, _m);
-    if (color && this.mesh.instanceColor) this.mesh.setColorAt(i, color);
+    const i = this.n++; _q.setFromAxisAngle(_up, rot); _p.set(x, y, z); _s.set(s, s, s); _m.compose(_p, _q, _s); _m.toArray(this.all, i * 16);
+    if (color && this.allCol) color.toArray(this.allCol, i * 3);
   }
-  end() { const m = this.mesh; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); m.visible = m.count > 0; }
+  cull(v: View) {
+    const m = this.mesh, A = this.all, D = m.instanceMatrix.array as Float32Array, C = this.allCol, DC = m.instanceColor?.array as Float32Array | undefined, P = v.planes, sh = this.shadow ? v.shadow * v.shadow : 0;
+    let n = 0;
+    for (let i = 0; i < this.n; i++) {
+      const o = i * 16, x = A[o + 12], y = A[o + 13], z = A[o + 14];
+      if (!(sh && (x - v.x) ** 2 + (z - v.z) ** 2 < sh)) {
+        const r = -(this.r * A[o + 5] + 2); let seen = true; // the Y scale is the instance's scale: pools only turn around Y
+        for (let k = 0; k < 6; k++) { const p = P[k], q = p.normal; if (q.x * x + q.y * y + q.z * z + p.constant < r) { seen = false; break; } }
+        if (!seen) continue;
+      }
+      const d = n * 16; for (let k = 0; k < 16; k++) D[d + k] = A[o + k];
+      if (C && DC) { DC[n * 3] = C[i * 3]; DC[n * 3 + 1] = C[i * 3 + 1]; DC[n * 3 + 2] = C[i * 3 + 2]; }
+      n++;
+    }
+    m.count = n; m.visible = n > 0; if (!n) return;
+    const up = (a: THREE.InstancedBufferAttribute, s: number) => { a.clearUpdateRanges(); a.addUpdateRange(0, n * s); a.needsUpdate = true; };
+    up(m.instanceMatrix, 16); if (m.instanceColor) up(m.instanceColor, 3);
+  }
 }
 
 export class Streamer {
@@ -124,8 +160,12 @@ export class Streamer {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     this.overview = await new THREE.TextureLoader().loadAsync(this.base + 'overview.webp').catch(() => new THREE.Texture());
     this.overview.colorSpace = THREE.SRGBColorSpace; this.overview.anisotropy = 8;
-    const ft = new THREE.Mesh(g, farTerrainMaterial(this.overview, { W, H })); ft.receiveShadow = true; ft.name = 'farTerrain'; ft.frustumCulled = false;
-    this.root.add(ft);
+    const tile = (x: number, z: number) => { const i = Math.floor(x / 500), j = Math.floor(z / 500); return i < 0 || j < 0 || i > 31 || j > 31 ? -1 : j * 32 + i; };
+    for (const m of cellMeshes(g, splitCells(pos, gridKey(pos, 500, idx), idx), farTerrainMaterial(this.overview, { W, H }))) {
+      const { min, max } = m.geometry.boundingBox!, under = new Set<number>();
+      for (let z = min.z; ; z = Math.min(z + 500, max.z)) { for (let x = min.x; ; x = Math.min(x + 500, max.x)) { under.add(tile(x, z)); if (x >= max.x) break; } if (z >= max.z) break; }
+      this.addFar(m, 'farTerrain', [...under]);
+    }
     // ocean around the harbour region and beyond the map edge
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000).rotateX(-Math.PI / 2), groundMaterial());
     const k = new Float32Array(4).fill(14); sea.geometry.setAttribute('aKind', new THREE.BufferAttribute(k, 1));
@@ -174,9 +214,12 @@ export class Streamer {
     const fg2 = new THREE.BufferGeometry();
     fg2.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); fg2.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); fg2.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
     fg2.setAttribute('aWall', new THREE.Float32BufferAttribute(Wl, 2)); fg2.setAttribute('aInfo', new THREE.Float32BufferAttribute(I, 4)); fg2.setAttribute('aBase', new THREE.Float32BufferAttribute(B, 1));
-    const far = new THREE.Mesh(fg2, buildingMaterial({ far: true })); far.name = 'farCity'; far.frustumCulled = false; far.castShadow = false; far.receiveShadow = true;
-    this.root.add(far);
+    // one piece per 500 m tile, by the building's centre: the same test the shader uses to hide it
+    const at = (v: number) => tile(B[v], Wl[v * 2 + 1]); const parts = splitCells(P, (t) => at(t * 3));
+    cellMeshes(fg2, parts, buildingMaterial({ far: true })).forEach((m, i) => this.addFar(m, 'farCity', [at(parts.index[parts.cells[i * CELL_STRIDE]])]));
   }
+  /** a piece of the far scenery and the tiles that replace it (-1: off the tile map, never replaced) */
+  private addFar(mesh: THREE.Mesh, name: string, tiles: number[]) { mesh.name = name; this.root.add(mesh); this.farTiles.push({ mesh, tiles }); }
 
   // ------------------------------------------------------------------ instanced pools
   private buildPools() {
@@ -203,6 +246,7 @@ export class Streamer {
     }
     // distant parked cars: a simple two-box body, no shadow
     this.farCars = new Pool(this.root, lowCarGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3 }), 600, false, true);
+    this.allPools = [...Object.values(this.pools), ...this.propPools, ...this.carPools.flatMap((c) => [c.paint, c.glass, c.trim]), this.farCars];
   }
 
   carTypeOf(v: number) { const t = v % 9; const T = CAR_TYPES[t]; return { type: t, color: T.cols[(v >> 3) % T.cols.length] }; }
@@ -239,7 +283,24 @@ export class Streamer {
         const P = this.carPools[c.type]; P.paint.push(c.x, c.y, c.z, c.rot, 1, _c); P.glass.push(c.x, c.y, c.z, c.rot); P.trim.push(c.x, c.y, c.z, c.rot);
       }
     }
-    for (const p of Object.values(this.pools)) p.end(); for (const p of this.propPools) p.end(); for (const c of this.carPools) { c.paint.end(); c.glass.end(); c.trim.end(); } this.farCars.end();
+    this.culledAt.w = 2; // cull again before the next frame
+  }
+
+  private allPools: Pool[] = [];
+  private culledAt = new THREE.Vector4(0, 0, 0, 2); private culledDir = new THREE.Vector3();
+  private cullCam = new THREE.PerspectiveCamera(); private frustum = new THREE.Frustum(); private farTiles: { mesh: THREE.Mesh; tiles: number[] }[] = [];
+  /** Once per drawn frame, after the camera has moved: pick the instances and far tiles that can be seen. The view
+   *  tested is a little wider than the real one, so small camera moves need no new pass. */
+  cull(cam: THREE.PerspectiveCamera, focus: THREE.Vector3, shadowRadius: number) {
+    cam.updateMatrixWorld(); const e = cam.matrixWorld.elements, dx = -e[8], dy = -e[9], dz = -e[10], at = this.culledAt, f = cam.fov * 100 + cam.aspect;
+    if (at.w !== 2 && at.w === f && (e[12] - at.x) ** 2 + (e[13] - at.y) ** 2 + (e[14] - at.z) ** 2 < 1.5 * 1.5 && this.culledDir.x * dx + this.culledDir.y * dy + this.culledDir.z * dz > 0.9994) return;
+    at.set(e[12], e[13], e[14], f); this.culledDir.set(dx, dy, dz);
+    const c = this.cullCam; c.fov = Math.min(170, cam.fov + 6); c.aspect = cam.aspect * 1.08; c.near = cam.near; c.far = cam.far; c.updateProjectionMatrix();
+    this.frustum.setFromProjectionMatrix(_m.multiplyMatrices(c.projectionMatrix, cam.matrixWorldInverse));
+    const v: View = { planes: this.frustum.planes, x: focus.x, z: focus.z, shadow: shadowRadius ? shadowRadius + 30 : 0 };
+    for (const p of this.allPools) p.cull(v);
+    // the shader already hides far buildings and terrain where a detailed tile stands; skip drawing those altogether
+    for (const t of this.farTiles) t.mesh.visible = !t.tiles.every((i) => this.mask[i]);
   }
 
   // ------------------------------------------------------------------ tile lifecycle
@@ -305,7 +366,11 @@ export class Streamer {
     const base = this.mesh(d.tPos, d.tNrm, this.mats.base, { aKind: [new Float32Array(d.tPos.length / 3).fill(3), 1] }, d.tIdx); G.add(base);
     if (d.gPos?.length) G.add(this.mesh(d.gPos, d.gNrm, this.mats.ground, { aKind: [d.gKind, 1] }));
     if (d.mPos?.length) G.add(this.mesh(d.mPos, d.mNrm, this.mats.mark, { color: [d.mCol, 3] }));
-    if (d.bPos?.length) { const b = this.mesh(d.bPos, d.bNrm, this.mats.bld, { color: [d.bCol, 3], aWall: [d.bWall, 2], aInfo: [d.bInfo, 4], aBase: [d.bBase, 1] }); b.castShadow = true; G.add(b); t.bMesh = b; }
+    if (d.bPos?.length) {
+      // t.bMesh holds the shared vertices and is not drawn itself; the cells are (padded, as falling buildings lean out)
+      const b = this.mesh(d.bPos, d.bNrm, this.mats.bld, { color: [d.bCol, 3], aWall: [d.bWall, 2], aInfo: [d.bInfo, 4], aBase: [d.bBase, 1] }); t.bMesh = b;
+      for (const m of cellMeshes(b.geometry, { index: d.bIdx, cells: d.bCells }, this.mats.bld, 12)) { m.castShadow = true; G.add(m); }
+    }
     if (d.fPos?.length) { const f = this.mesh(d.fPos, d.fNrm, this.mats.fence, { aKind: [d.fKind, 1], aUv: [d.fUv, 2] }); f.castShadow = true; G.add(f); }
     t.data = d;
     const cars = d.iCar as Float32Array;

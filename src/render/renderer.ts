@@ -8,6 +8,7 @@ import { LightPool, setLightPool } from './lightPool';
 import { NOISE } from './glsl';
 import { clamp, lerp } from '../core/math';
 import type { Settings } from '../core/settings';
+import { AdaptiveResolution } from '../core/adaptive';
 
 // Guard every lit material against overflow and NaN. The scene renders into a half-float buffer, and a
 // single pixel past its range (a sun glint on glass at a grazing angle) turns into Inf; the bloom blur
@@ -121,7 +122,6 @@ export class Gfx {
   applySettings() {
     const s = this.settings;
     const q = s.quality;
-    this.renderer.setPixelRatio(this.pixelRatio());
     const sm = q === 'low' ? 1024 : q === 'ultra' ? 4096 : 2048;
     this.sun.shadow.mapSize.set(sm, sm);
     this.sun.shadow.map?.dispose(); (this.sun.shadow as any).map = null;
@@ -134,25 +134,24 @@ export class Gfx {
     this.resize();
   }
 
-  /** device pixels per CSS pixel for the preset, times the user's scale and the automatic scale */
+  /** device pixels per CSS pixel: the screen's own sharpness, up to a pixel budget for the preset, times the user's scale and the automatic scale */
   private pixelRatio() {
-    const q = this.settings.quality;
-    return Math.min(window.devicePixelRatio, q === 'low' ? 0.75 : q === 'medium' ? 1 : q === 'high' ? 1.25 : 2) * this.settings.resolutionScale * this.dynScale;
+    const q = this.settings.quality, px = window.innerWidth * window.innerHeight;
+    const budget = q === 'low' ? 1.5e6 : q === 'medium' ? 3.6e6 : q === 'high' ? 6e6 : 1.4e7;
+    const fit = Math.max(q === 'low' ? 0.75 : 1, Math.sqrt(budget / Math.max(1, px)));
+    return Math.min(window.devicePixelRatio, q === 'low' ? 1 : 2, fit) * this.settings.resolutionScale * this.auto.scale;
   }
-  /** automatic resolution: lower the render resolution when frames are slow, raise it again when there is headroom */
-  dynScale = 1; private frameAvg = 1 / 60; private adaptT = 0;
+  private auto = new AdaptiveResolution();
+  /** call once per displayed frame with the real time since the last one */
   adapt(dt: number) {
-    if (!this.settings.autoResolution) { if (this.dynScale !== 1) { this.dynScale = 1; this.renderer.setPixelRatio(this.pixelRatio()); this.resize(); } return; }
-    this.frameAvg += (Math.min(dt, 0.1) - this.frameAvg) * 0.05; this.adaptT += dt; if (this.adaptT < 1.5) return; this.adaptT = 0;
-    let s = this.dynScale;
-    if (this.frameAvg > 1 / 45) s = Math.max(0.55, s - 0.1); else if (this.frameAvg < 1 / 58 && s < 1) s = Math.min(1, s + 0.05);
-    if (Math.abs(s - this.dynScale) > 0.01) { this.dynScale = s; this.renderer.setPixelRatio(this.pixelRatio()); this.resize(); }
+    if (!this.settings.autoResolution) { if (this.auto.scale !== 1) { this.auto.reset(); this.resize(); } return; }
+    if (!document.hidden && this.auto.sample(dt)) this.resize();
   }
 
   private buildComposer() {
     this.composer?.dispose();
     const q = this.settings.quality;
-    this.composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 0 });
+    this.composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: this.settings.antialias && q !== 'low' ? 4 : 0 });
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     if (this.settings.ambientOcclusion && q !== 'low') {
       const ao = new N8AOPostPass(this.scene, this.camera, 1, 1);
@@ -173,7 +172,7 @@ export class Gfx {
 
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.setSize(w, h, false);
+    this.renderer.setPixelRatio(this.pixelRatio()); this.renderer.setSize(w, h, false);
     this.composer?.setSize(w, h);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
@@ -263,7 +262,29 @@ export class Gfx {
     if (this.n8ao) this.n8ao.configuration.color = new THREE.Color(0, 0, 0);
   }
 
-  render() { this.composer.render(); }
+  private shadowTurn = 0;
+  render() {
+    // the sun's shadow map is a quarter of the frame, and nobody sees it refresh at half rate: the old map keeps its own matrix
+    this.renderer.shadowMap.autoUpdate = this.settings.quality === 'ultra' || (this.shadowTurn++ & 1) === 0;
+    this.composer.render();
+  }
+
+  /** Draw everything once, seen or not, while the loading screen is up: the browser compiles each shader the first
+   *  time it is used, and doing that mid-drive froze the game for up to a fifth of a second. */
+  warm(extra: THREE.Object3D[] = []) {
+    const stage = new THREE.Group(); stage.position.copy(this.sun.target.position); stage.add(...extra);
+    stage.traverse((o) => { if ((o as THREE.Light).isLight) o.visible = false; });
+    this.scene.add(stage); stage.updateMatrixWorld(true);
+    const undo: (() => void)[] = [() => { stage.clear(); stage.removeFromParent(); }], shown = new Map<THREE.Object3D, boolean>();
+    this.scene.traverse((o) => shown.set(o, o.visible && (o.parent ? shown.get(o.parent) ?? true : true)));
+    for (const [o, on] of shown) {
+      const { visible, frustumCulled } = o; undo.push(() => { o.visible = visible; o.frustumCulled = frustumCulled; });
+      o.visible = (o as THREE.Light).isLight ? on : true; o.frustumCulled = false; // the set of lit lights is part of each shader, so it must not change
+      const im = o as THREE.InstancedMesh; if (im.isInstancedMesh && !im.count) { im.count = 1; undo.push(() => { im.count = 0; }); }
+    }
+    this.renderer.shadowMap.autoUpdate = true;
+    try { this.composer.render(); } finally { for (const u of undo) u(); }
+  }
 
   // ------------------------------------------------------------ sky extras
   private makeStars() {

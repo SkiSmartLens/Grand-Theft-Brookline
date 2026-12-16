@@ -134,7 +134,7 @@ export function fenceMaterial() {
 export function foliageMaterial(opts: { color?: number; map?: THREE.Texture } = {}) {
   const cards = !!opts.map;
   const m = new THREE.MeshStandardMaterial({ color: opts.color ?? 0xffffff, vertexColors: true, roughness: 0.85, metalness: 0, envMapIntensity: 0.3,
-    map: opts.map ?? null, alphaTest: cards ? 0.5 : 0, side: cards ? THREE.DoubleSide : THREE.FrontSide, alphaToCoverage: false });
+    map: opts.map ?? null, alphaTest: cards ? 0.5 : 0, side: cards ? THREE.DoubleSide : THREE.FrontSide, alphaToCoverage: cards });
   m.onBeforeCompile = (sh: Shader) => {
     sh.uniforms.uTime = U.time; sh.uniforms.uWind = U.wind; sh.uniforms.uSnow = U.snow;
     sh.vertexShader = 'uniform float uTime;uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
